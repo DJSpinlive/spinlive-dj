@@ -62,6 +62,7 @@ export default function SignupPage() {
         email: values.email,
         password: values.password,
         display_name: values.displayName,
+        role: "dj",
       }).unwrap();
 
       setAuthTokensToCookies(response);
