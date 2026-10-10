@@ -20,8 +20,7 @@ const SECTIONS = [
   "Notifications",
   "Streaming",
   "Audio",
-  "Connected Accounts",
-  "Stripe Connect",
+  "Bank Account",
   "Privacy",
 ] as const;
 
@@ -106,6 +105,12 @@ export default function SettingsView() {
     reminders: true,
     payouts: true,
     followers: false,
+  });
+  const [bank, setBank] = useState({
+    holder: "",
+    bankName: "",
+    accountNumber: "",
+    routingNumber: "",
   });
   const [privacy, setPrivacy] = useState({
     profilePublic: true,
@@ -514,82 +519,64 @@ export default function SettingsView() {
             </SectionCard>
           ) : null}
 
-          {section === "Connected Accounts" ? (
+          {section === "Bank Account" ? (
             <SectionCard>
-              <CardTitle>Connected Accounts</CardTitle>
-              {[
-                {
-                  name: "Spotify",
-                  detail: "Sync playlists and track IDs",
-                  connected: true,
-                  bg: "bg-[#1DB954]/15 text-[#1DB954]",
-                  initials: "SP",
-                },
-                {
-                  name: "Instagram",
-                  detail: "Auto-post stream announcements",
-                  connected: true,
-                  bg: "bg-studio-pink/15 text-studio-pink",
-                  initials: "IG",
-                },
-                {
-                  name: "SoundCloud",
-                  detail: "Import your mixes",
-                  connected: false,
-                  bg: "bg-[#ff7700]/15 text-[#ff8833]",
-                  initials: "SC",
-                },
-                {
-                  name: "Twitch",
-                  detail: "Simulcast your streams",
-                  connected: false,
-                  bg: "bg-studio-violet/15 text-studio-violetB",
-                  initials: "TW",
-                },
-              ].map((a) => (
-                <SettingRow key={a.name} title={a.name} detail={a.detail}>
-                  <span
-                    className={cn(
-                      "grid h-9 w-9 flex-none place-items-center rounded-xl text-xs font-extrabold",
-                      a.bg
-                    )}
-                  >
-                    {a.initials}
-                  </span>
-                  {a.connected ? (
-                    <GlassButton className="!px-3 !py-1.5 text-xs">
-                      Disconnect
-                    </GlassButton>
+              <CardTitle
+                action={
+                  bank.accountNumber ? (
+                    <Pill tone="good">Linked</Pill>
                   ) : (
-                    <GlassButton
-                      variant="primary"
-                      className="!px-3 !py-1.5 text-xs"
-                    >
-                      Connect
-                    </GlassButton>
-                  )}
-                </SettingRow>
-              ))}
-            </SectionCard>
-          ) : null}
-
-          {section === "Stripe Connect" ? (
-            <SectionCard className="border-[#635bff]/40 bg-gradient-to-br from-[#635bff]/[0.18] to-studio-blue/[0.08]">
-              <CardTitle action={<Pill tone="good">Connected</Pill>}>
-                Stripe Connect
+                    <Pill tone="warn">Not linked</Pill>
+                  )
+                }
+              >
+                Bank Account
               </CardTitle>
-              <p className="text-[12.5px] text-studio-ink2">
-                Payouts are sent to your Stripe Express account, then to Chase
-                •••• 4821.
+              <p className="mb-3.5 text-[12.5px] text-studio-ink2">
+                Withdrawals are paid out to this account.
               </p>
+              <div className="grid grid-cols-2 gap-3.5 max-md:grid-cols-1">
+                {(
+                  [
+                    { key: "holder", label: "Account holder name" },
+                    { key: "bankName", label: "Bank name" },
+                    { key: "accountNumber", label: "Account number" },
+                    { key: "routingNumber", label: "Routing / sort code" },
+                  ] as const
+                ).map((f) => (
+                  <label
+                    key={f.key}
+                    htmlFor={`bank-${f.key}`}
+                    className="flex flex-col gap-1.5"
+                  >
+                    <span className="text-xs font-bold text-studio-ink2">
+                      {f.label}
+                    </span>
+                    <input
+                      id={`bank-${f.key}`}
+                      className={cn(
+                        inputCls,
+                        f.key !== "holder" &&
+                          f.key !== "bankName" &&
+                          "tabular-nums"
+                      )}
+                      inputMode={
+                        f.key === "accountNumber" || f.key === "routingNumber"
+                          ? "numeric"
+                          : undefined
+                      }
+                      value={bank[f.key]}
+                      onChange={(e) =>
+                        setBank((b) => ({ ...b, [f.key]: e.target.value }))
+                      }
+                    />
+                  </label>
+                ))}
+              </div>
               <div className="mt-3 space-y-1.5 text-[12.5px]">
-                <div className="flex justify-between border-b border-white/10 py-1.5">
-                  <span className="text-studio-ink2">Account</span>
-                  <span className="font-bold tabular-nums">acct_1NovA…9x2</span>
-                </div>
-                <div className="flex justify-between border-b border-white/10 py-1.5">
+                <div className="flex justify-between border-b border-studio-line py-1.5">
                   <span className="text-studio-ink2">Payout schedule</span>
-                  <span className="font-bold">Weekly · Mondays</span>
+                  <span className="font-bold">On request</span>
                 </div>
                 <div className="flex justify-between py-1.5">
                   <span className="text-studio-ink2">Platform fee</span>
@@ -598,9 +585,8 @@ export default function SettingsView() {
                   </span>
                 </div>
               </div>
-              <div className="mt-4 flex gap-2.5">
-                <GlassButton>Open Stripe dashboard</GlassButton>
-                <GlassButton>Change payout schedule</GlassButton>
+              <div className="mt-4">
+                <GlassButton variant="primary">Save bank account</GlassButton>
               </div>
             </SectionCard>
           ) : null}
@@ -609,15 +595,15 @@ export default function SettingsView() {
             <SectionCard>
               <CardTitle>Privacy</CardTitle>
               <SettingRow
-                title="Public profile"
-                detail="Anyone can find and book you"
+                title="Disable account"
+                detail="Hide your profile so fans can't find or book you"
               >
                 <Toggle
-                  checked={privacy.profilePublic}
+                  checked={!privacy.profilePublic}
                   onChange={(v) =>
-                    setPrivacy((p) => ({ ...p, profilePublic: v }))
+                    setPrivacy((p) => ({ ...p, profilePublic: !v }))
                   }
-                  label="Public profile"
+                  label="Disable account"
                 />
               </SettingRow>
               <SettingRow

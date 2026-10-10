@@ -24,6 +24,7 @@ import {
   useCancelBookingMutation,
   useCompleteBookingMutation,
   useGetBookingsQuery,
+  useGetUserQuery,
   useSubmitBookingQuoteMutation,
 } from "@/store/api";
 import { Booking, BookingStatus } from "@/types/bookings.types";
@@ -38,8 +39,8 @@ const TABS: { key: TabKey; label: string }[] = [
 ];
 
 const STATUS_LABEL: Record<BookingStatus, string> = {
-  pending_dj_review: "Needs quote",
-  awaiting_end_user_confirmation: "Quote sent",
+  pending_dj_review: "New request",
+  awaiting_end_user_confirmation: "Awaiting payment",
   confirmed: "Confirmed",
   declined_by_end_user: "Declined by fan",
   declined_by_dj: "Declined",
@@ -79,6 +80,17 @@ function amountOf(b: Booking): number {
   return b.finalAmount ?? b.quotedAmount ?? b.budgetAmount ?? 0;
 }
 
+/** Event length in hours; end before start means it runs past midnight. */
+function durationHours(b: Booking): number {
+  const toMin = (t: string) => {
+    const [h = 0, m = 0] = t.split(":").map(Number);
+    return h * 60 + m;
+  };
+  let mins = toMin(b.endTime) - toMin(b.startTime);
+  if (mins <= 0) mins += 24 * 60;
+  return mins / 60;
+}
+
 function fmtMoney(n: number, currency = "USD"): string {
   return n.toLocaleString(undefined, {
     style: "currency",
@@ -115,9 +127,6 @@ function KV({ k, v }: { k: string; v: string }) {
 export default function BookingsView() {
   const [tab, setTab] = useState<TabKey>("upcoming");
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [quoteAmount, setQuoteAmount] = useState("");
-  const [quoteDeposit, setQuoteDeposit] = useState("");
-  const [quoteNote, setQuoteNote] = useState("");
   const [actionError, setActionError] = useState<string | null>(null);
 
   const {
@@ -126,7 +135,11 @@ export default function BookingsView() {
     isError,
     refetch,
   } = useGetBookingsQuery({});
-  const [submitQuote, { isLoading: quoting }] = useSubmitBookingQuoteMutation();
+  const { data: user } = useGetUserQuery();
+  // Fans pay the DJ's set hourly rate — accepting a request confirms that
+  // price through the bookings service's quote endpoint.
+  const [submitQuote, { isLoading: accepting }] =
+    useSubmitBookingQuoteMutation();
   const [completeBooking, { isLoading: completing }] =
     useCompleteBookingMutation();
   const [cancelBooking, { isLoading: cancelling }] = useCancelBookingMutation();
@@ -151,32 +164,23 @@ export default function BookingsView() {
 
   const closeDrawer = () => {
     setSelectedId(null);
-    setQuoteAmount("");
-    setQuoteDeposit("");
-    setQuoteNote("");
     setActionError(null);
   };
 
-  const onQuote = async (b: Booking) => {
-    const quotedAmount = Number(quoteAmount);
-    if (!quotedAmount || quotedAmount <= 0) {
-      setActionError("Enter a quote amount greater than zero.");
+  const rateTotal = (b: Booking): number | null =>
+    user?.hourly_rate ? Math.round(user.hourly_rate * durationHours(b)) : null;
+
+  const onAccept = async (b: Booking) => {
+    const quotedAmount = rateTotal(b);
+    if (!quotedAmount) {
+      setActionError("Set your hourly rate on your profile first.");
       return;
     }
-    const depositAmount = Number(quoteDeposit);
     setActionError(null);
     try {
-      await submitQuote({
-        id: b.id,
-        quotedAmount,
-        ...(depositAmount > 0 ? { depositAmount } : {}),
-        ...(quoteNote.trim() ? { note: quoteNote.trim() } : {}),
-      }).unwrap();
-      setQuoteAmount("");
-      setQuoteDeposit("");
-      setQuoteNote("");
+      await submitQuote({ id: b.id, quotedAmount }).unwrap();
     } catch {
-      setActionError("Could not send the quote — please try again.");
+      setActionError("Could not accept this request — please try again.");
     }
   };
 
@@ -204,7 +208,7 @@ export default function BookingsView() {
     }
   };
 
-  const busy = quoting || completing || cancelling;
+  const busy = accepting || completing || cancelling;
 
   return (
     <div>
@@ -212,7 +216,7 @@ export default function BookingsView() {
         <div>
           <h1 className="text-[22px] font-bold tracking-tight">Bookings</h1>
           <p className="mt-0.5 text-[13px] text-studio-ink2">
-            Manage event requests, quotes and confirmations in one place.
+            Manage event requests and confirmations in one place.
           </p>
         </div>
       </div>
@@ -430,32 +434,28 @@ export default function BookingsView() {
               <section>
                 <Micro className="mb-2">Payment Details</Micro>
                 <KV
-                  k="Fan's budget"
-                  v={fmtMoney(selected.budgetAmount, selected.currency)}
-                />
-                <KV
-                  k="Your quote"
+                  k="Your rate"
                   v={
-                    selected.quotedAmount != null
-                      ? fmtMoney(selected.quotedAmount, selected.currency)
-                      : "Not sent yet"
+                    user?.hourly_rate
+                      ? `${fmtMoney(user.hourly_rate, selected.currency)} / hr`
+                      : "Not set"
                   }
                 />
                 <KV
-                  k="Deposit"
-                  v={
-                    selected.depositAmount != null
-                      ? fmtMoney(selected.depositAmount, selected.currency)
-                      : "—"
-                  }
+                  k="Duration"
+                  v={`${+durationHours(selected).toFixed(2)} hrs`}
                 />
                 <KV
-                  k="Final amount"
-                  v={
-                    selected.finalAmount != null
-                      ? fmtMoney(selected.finalAmount, selected.currency)
-                      : "—"
-                  }
+                  k="Total"
+                  v={(() => {
+                    const total =
+                      selected.finalAmount ??
+                      selected.quotedAmount ??
+                      rateTotal(selected);
+                    return total != null
+                      ? fmtMoney(total, selected.currency)
+                      : "—";
+                  })()}
                 />
               </section>
 
@@ -464,57 +464,6 @@ export default function BookingsView() {
                   <Micro className="mb-2">Status notes</Micro>
                   <div className="rounded-xl border border-studio-line bg-white/[0.03] p-3.5 text-[12.5px] text-studio-ink2">
                     {selected.cancellationReason ?? selected.lastStatusNote}
-                  </div>
-                </section>
-              ) : null}
-
-              {selected.status === "pending_dj_review" ? (
-                <section>
-                  <Micro className="mb-2">Send a quote</Micro>
-                  <div className="space-y-2.5 rounded-xl border border-studio-violet/30 bg-studio-violet/[0.07] p-3.5">
-                    <label
-                      htmlFor="quote-amount"
-                      className="flex flex-col gap-1 text-xs font-bold text-studio-ink2"
-                    >
-                      Quote amount ({selected.currency})
-                      <input
-                        id="quote-amount"
-                        type="number"
-                        min={1}
-                        value={quoteAmount}
-                        onChange={(e) => setQuoteAmount(e.target.value)}
-                        placeholder={String(selected.budgetAmount)}
-                        className="rounded-lg border border-studio-line bg-studio-surface px-3 py-2 text-[13px] font-semibold text-studio-ink tabular-nums focus:border-studio-violet focus:outline-none"
-                      />
-                    </label>
-                    <label
-                      htmlFor="quote-deposit"
-                      className="flex flex-col gap-1 text-xs font-bold text-studio-ink2"
-                    >
-                      Deposit (optional)
-                      <input
-                        id="quote-deposit"
-                        type="number"
-                        min={0}
-                        value={quoteDeposit}
-                        onChange={(e) => setQuoteDeposit(e.target.value)}
-                        className="rounded-lg border border-studio-line bg-studio-surface px-3 py-2 text-[13px] font-semibold text-studio-ink tabular-nums focus:border-studio-violet focus:outline-none"
-                      />
-                    </label>
-                    <label
-                      htmlFor="quote-note"
-                      className="flex flex-col gap-1 text-xs font-bold text-studio-ink2"
-                    >
-                      Note to the fan (optional)
-                      <textarea
-                        id="quote-note"
-                        rows={2}
-                        maxLength={1000}
-                        value={quoteNote}
-                        onChange={(e) => setQuoteNote(e.target.value)}
-                        className="resize-y rounded-lg border border-studio-line bg-studio-surface px-3 py-2 text-[13px] text-studio-ink focus:border-studio-violet focus:outline-none"
-                      />
-                    </label>
                   </div>
                 </section>
               ) : null}
@@ -533,14 +482,14 @@ export default function BookingsView() {
                     variant="good"
                     className="flex-1"
                     disabled={busy}
-                    onClick={() => onQuote(selected)}
+                    onClick={() => onAccept(selected)}
                   >
-                    {quoting ? (
+                    {accepting ? (
                       <Loader2 size={14} className="animate-spin" />
                     ) : (
                       <Check size={14} />
                     )}{" "}
-                    Send quote
+                    Accept
                   </GlassButton>
                   <GlassButton
                     variant="danger"
@@ -582,7 +531,7 @@ export default function BookingsView() {
                   disabled={busy}
                   onClick={() => onCancel(selected)}
                 >
-                  Withdraw quote & cancel
+                  Cancel booking
                 </GlassButton>
               ) : null}
             </div>

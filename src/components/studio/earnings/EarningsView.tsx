@@ -1,23 +1,45 @@
 "use client";
 
 import { ArrowDownToLine, X } from "lucide-react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 
 import {
   MonthlyComparisonChart,
   RevenueTrendChart,
   SourceDonut,
 } from "@/components/studio/charts";
+import TransactionsTable from "@/components/studio/earnings/TransactionsTable";
 import {
   CardTitle,
   GlassButton,
   KpiCard,
-  Pill,
   SectionCard,
 } from "@/components/studio/ui";
-import { kpis, transactions } from "@/lib/studio/data";
+import { EVENT_TYPES, kpis, transactions } from "@/lib/studio/data";
+import {
+  Granularity,
+  RevenueFilters,
+  revenueSeries,
+} from "@/lib/studio/earnings";
 import { cn } from "@/lib/utils";
+import { useGetUserQuery } from "@/store/api";
+
+const GRANULARITIES: { key: Granularity; label: string }[] = [
+  { key: "month", label: "Month" },
+  { key: "week", label: "Week" },
+  { key: "day", label: "Day" },
+];
+
+const RANGE_LABEL: Record<Granularity, string> = {
+  month: "last 12 months",
+  week: "last 12 weeks",
+  day: "last 30 days",
+};
+
+const selectCls =
+  "rounded-lg border border-studio-line bg-studio-surface px-2.5 py-1.5 text-xs font-semibold text-studio-ink focus:border-studio-violet focus:outline-none disabled:opacity-50";
 
 function WithdrawParamListener({ onOpen }: { onOpen: () => void }) {
   const params = useSearchParams();
@@ -30,8 +52,16 @@ function WithdrawParamListener({ onOpen }: { onOpen: () => void }) {
 
 export default function EarningsView() {
   const [withdrawOpen, setWithdrawOpen] = useState(false);
-  const [amount, setAmount] = useState(String(kpis.withdrawable));
+  const [amount, setAmount] = useState(String(kpis.balance));
   const [confirmed, setConfirmed] = useState(false);
+  const [filters, setFilters] = useState<RevenueFilters>({
+    granularity: "month",
+    source: "all",
+    eventType: "all",
+  });
+  const trend = useMemo(() => revenueSeries(transactions, filters), [filters]);
+  const { data: user } = useGetUserQuery();
+  const kycBlocked = !!user && !user.kyc_verified;
 
   return (
     <div>
@@ -43,12 +73,16 @@ export default function EarningsView() {
         <div>
           <h1 className="text-[22px] font-bold tracking-tight">Earnings</h1>
           <p className="mt-0.5 text-[13px] text-studio-ink2">
-            Revenue across bookings, tips and song requests. Payouts via Stripe
-            Connect.
+            Revenue across bookings, tips and song requests. Payouts go to your
+            bank account.
           </p>
         </div>
         <div className="ml-auto">
-          <GlassButton variant="primary" onClick={() => setWithdrawOpen(true)}>
+          <GlassButton
+            variant="primary"
+            disabled={kycBlocked}
+            onClick={() => setWithdrawOpen(true)}
+          >
             <ArrowDownToLine size={15} /> Withdraw Funds
           </GlassButton>
         </div>
@@ -64,9 +98,9 @@ export default function EarningsView() {
           sub="vs last month"
         />
         <KpiCard
-          label="Withdrawable Balance"
-          value={`$${kpis.withdrawable.toLocaleString()}`}
-          sub="available now"
+          label="Balance"
+          value={`$${kpis.balance.toLocaleString()}`}
+          sub={kycBlocked ? "complete KYC to withdraw" : "available now"}
         />
         <KpiCard
           label="Pending Payouts"
@@ -89,90 +123,105 @@ export default function EarningsView() {
         />
       </div>
 
-      <div className="mb-4 grid grid-cols-[1.7fr_1fr] gap-4 max-xl:grid-cols-1">
+      <SectionCard className="mb-4">
+        <CardTitle
+          className="flex-wrap"
+          action={
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex gap-0.5 rounded-xl border border-studio-line bg-white/[0.03] p-0.5">
+                {GRANULARITIES.map((g) => (
+                  <button
+                    key={g.key}
+                    type="button"
+                    onClick={() =>
+                      setFilters((f) => ({ ...f, granularity: g.key }))
+                    }
+                    className={cn(
+                      "rounded-lg px-2.5 py-1 text-xs font-bold",
+                      filters.granularity === g.key
+                        ? "bg-studio-surface2 text-studio-ink shadow"
+                        : "text-studio-ink2 hover:text-studio-ink"
+                    )}
+                  >
+                    {g.label}
+                  </button>
+                ))}
+              </div>
+              <select
+                aria-label="Revenue source"
+                className={selectCls}
+                value={filters.source}
+                onChange={(e) => {
+                  const source = e.target.value as RevenueFilters["source"];
+                  setFilters((f) => ({
+                    ...f,
+                    source,
+                    eventType:
+                      source === "all" || source === "Booking"
+                        ? f.eventType
+                        : "all",
+                  }));
+                }}
+              >
+                <option value="all">All sources</option>
+                <option value="Booking">Bookings</option>
+                <option value="Tip">Tips</option>
+                <option value="Song request">Song requests</option>
+              </select>
+              <select
+                aria-label="Event type"
+                className={selectCls}
+                value={filters.eventType}
+                disabled={
+                  filters.source !== "all" && filters.source !== "Booking"
+                }
+                onChange={(e) =>
+                  setFilters((f) => ({ ...f, eventType: e.target.value }))
+                }
+              >
+                <option value="all">All event types</option>
+                {EVENT_TYPES.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>
+            </div>
+          }
+        >
+          Revenue Trend{" "}
+          <span className="text-[11.5px] font-semibold text-studio-ink3">
+            · {RANGE_LABEL[filters.granularity]}
+          </span>
+        </CardTitle>
+        <RevenueTrendChart data={trend} />
+      </SectionCard>
+
+      <div className="mb-4 grid grid-cols-2 gap-4 max-xl:grid-cols-1">
         <SectionCard>
-          <CardTitle>
-            Revenue Trend{" "}
-            <span className="text-[11.5px] font-semibold text-studio-ink3">
-              · last 12 months
-            </span>
-          </CardTitle>
-          <RevenueTrendChart />
+          <CardTitle>Earnings by Source</CardTitle>
+          <SourceDonut />
         </SectionCard>
-        <div className="flex flex-col gap-4">
-          <SectionCard>
-            <CardTitle>Earnings by Source</CardTitle>
-            <SourceDonut />
-          </SectionCard>
-          <SectionCard>
-            <CardTitle>Monthly Comparison</CardTitle>
-            <MonthlyComparisonChart />
-          </SectionCard>
-        </div>
+        <SectionCard>
+          <CardTitle>Monthly Comparison</CardTitle>
+          <MonthlyComparisonChart />
+        </SectionCard>
       </div>
 
       <SectionCard>
-        <CardTitle>Transactions</CardTitle>
-        <div className="studio-scroll overflow-x-auto">
-          <table className="w-full border-collapse text-[12.5px]">
-            <thead>
-              <tr>
-                {["Date", "Customer", "Type", "Status"].map((h) => (
-                  <th
-                    key={h}
-                    className="border-b border-studio-line2 px-2.5 py-2 text-left text-[10px] font-extrabold uppercase tracking-[0.14em] text-studio-ink3"
-                  >
-                    {h}
-                  </th>
-                ))}
-                <th className="border-b border-studio-line2 px-2.5 py-2 text-right text-[10px] font-extrabold uppercase tracking-[0.14em] text-studio-ink3">
-                  Amount
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {transactions.map((tx) => (
-                <tr key={tx.id} className="hover:bg-white/[0.03]">
-                  <td className="border-b border-studio-line px-2.5 py-2.5 tabular-nums text-studio-ink2">
-                    {tx.date}
-                  </td>
-                  <td className="border-b border-studio-line px-2.5 py-2.5 font-semibold">
-                    {tx.customer}
-                  </td>
-                  <td className="border-b border-studio-line px-2.5 py-2.5">
-                    <Pill
-                      tone={
-                        tx.kind === "Booking"
-                          ? "violet"
-                          : tx.kind === "Tip"
-                            ? "good"
-                            : "info"
-                      }
-                    >
-                      {tx.kind}
-                    </Pill>
-                  </td>
-                  <td className="border-b border-studio-line px-2.5 py-2.5">
-                    <Pill
-                      tone={
-                        tx.status === "completed"
-                          ? "good"
-                          : tx.status === "pending"
-                            ? "warn"
-                            : "bad"
-                      }
-                    >
-                      {tx.status}
-                    </Pill>
-                  </td>
-                  <td className="border-b border-studio-line px-2.5 py-2.5 text-right font-extrabold tabular-nums">
-                    ${tx.amount.toLocaleString()}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <CardTitle
+          action={
+            <Link
+              href="/studio/earnings/transactions"
+              className="text-xs font-semibold text-studio-link hover:text-studio-linkHover hover:underline"
+            >
+              View all transactions
+            </Link>
+          }
+        >
+          Recent Transactions
+        </CardTitle>
+        <TransactionsTable rows={transactions.slice(0, 8)} />
       </SectionCard>
 
       {/* ---------- Withdraw modal ---------- */}
@@ -198,7 +247,7 @@ export default function EarningsView() {
             <div>
               <h3 className="text-base font-bold">Withdraw Funds</h3>
               <p className="mt-0.5 text-[12.5px] text-studio-ink2">
-                Transfers arrive in 1–2 business days via Stripe.
+                Transfers arrive in your bank account in 1–2 business days.
               </p>
             </div>
             <button
@@ -227,10 +276,10 @@ export default function EarningsView() {
             <>
               <div className="mt-4 rounded-xl border border-studio-violet/30 bg-studio-violet/10 p-4 text-center">
                 <div className="text-[10.5px] font-bold uppercase tracking-[0.14em] text-studio-ink3">
-                  Withdrawable balance
+                  Balance
                 </div>
                 <div className="text-[28px] font-extrabold tabular-nums">
-                  ${kpis.withdrawable.toLocaleString()}
+                  ${kpis.balance.toLocaleString()}
                 </div>
               </div>
               <label
@@ -243,7 +292,7 @@ export default function EarningsView() {
                 <input
                   id="withdraw-amount"
                   type="number"
-                  max={kpis.withdrawable}
+                  max={kpis.balance}
                   min={10}
                   value={amount}
                   onChange={(e) => setAmount(e.target.value)}
@@ -274,7 +323,7 @@ export default function EarningsView() {
                 disabled={
                   !amount ||
                   Number(amount) <= 0 ||
-                  Number(amount) > kpis.withdrawable
+                  Number(amount) > kpis.balance
                 }
                 onClick={() => setConfirmed(true)}
               >

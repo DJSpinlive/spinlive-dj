@@ -18,9 +18,9 @@ import {
 import {
   earningsBySource,
   monthlyComparison,
-  revenueTrend,
   weeklyEarnings,
 } from "@/lib/studio/data";
+import { RevenuePoint } from "@/lib/studio/earnings";
 
 /* Validated categorical palette (dark surface #0D1117, worst adjacent CVD ΔE 18.1) */
 export const SERIES = ["#8b5cf6", "#0284c7", "#ec4899", "#d97706"] as const;
@@ -114,13 +114,16 @@ export function WeeklyEarningsChart() {
 }
 
 /* ---------- Earnings: revenue trend ---------- */
-export function RevenueTrendChart() {
+export function RevenueTrendChart({
+  data,
+  height = 320,
+}: {
+  data: RevenuePoint[];
+  height?: number;
+}) {
   return (
-    <ResponsiveContainer width="100%" height={240}>
-      <AreaChart
-        data={revenueTrend}
-        margin={{ top: 8, right: 4, left: -8, bottom: 0 }}
-      >
+    <ResponsiveContainer width="100%" height={height}>
+      <AreaChart data={data} margin={{ top: 8, right: 4, left: -8, bottom: 0 }}>
         <defs>
           <linearGradient id="revFill" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor={SERIES[0]} stopOpacity={0.35} />
@@ -129,16 +132,19 @@ export function RevenueTrendChart() {
         </defs>
         <CartesianGrid stroke={GRID} vertical={false} />
         <XAxis
-          dataKey="month"
+          dataKey="label"
           tickLine={false}
           axisLine={false}
           tick={axisTick}
+          minTickGap={12}
         />
         <YAxis
           tickLine={false}
           axisLine={false}
           tick={axisTick}
-          tickFormatter={(v: number) => (v === 0 ? "0" : `$${v / 1000}k`)}
+          tickFormatter={(v: number) =>
+            v === 0 ? "0" : v < 1000 ? `$${v}` : `$${+(v / 1000).toFixed(1)}k`
+          }
         />
         <Tooltip
           content={<DarkTooltip />}

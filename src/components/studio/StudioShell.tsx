@@ -4,6 +4,7 @@ import {
   Bell,
   Calendar,
   CalendarCheck,
+  ChevronDown,
   Clock as ClockIcon,
   DollarSign,
   Heart,
@@ -20,8 +21,9 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { ReactNode, useState } from "react";
+import { ReactNode, useCallback, useRef, useState } from "react";
 
+import useClickOutside from "@/hooks/useClickOutside";
 import { notifications as seedNotifications } from "@/lib/studio/data";
 import { cn } from "@/lib/utils";
 import { useGetUserQuery, useLogoutUserMutation } from "@/store/api";
@@ -74,6 +76,10 @@ export default function StudioShell({ children }: { children: ReactNode }) {
   const router = useRouter();
   const dispatch = useAppDispatch();
   const [notifOpen, setNotifOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const closeMenu = useCallback(() => setMenuOpen(false), []);
+  useClickOutside(menuRef, closeMenu);
   const [notifs, setNotifs] = useState(seedNotifications);
   const unread = notifs.filter((n) => n.unread).length;
 
@@ -205,22 +211,58 @@ export default function StudioShell({ children }: { children: ReactNode }) {
           >
             <Settings size={17} />
           </Link>
-          <Link
-            href="/studio/profile"
-            aria-label="Your profile"
-            className="grid h-[34px] w-[34px] place-items-center overflow-hidden rounded-full bg-studio-grad text-xs font-extrabold text-white ring-2 ring-studio-violet ring-offset-2 ring-offset-studio-bg"
-          >
-            {user?.avatar_url ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={resolveRemoteAssetUrl(user.avatar_url)}
-                alt=""
-                className="h-full w-full object-cover"
+          <div ref={menuRef} className="relative">
+            <button
+              type="button"
+              aria-label="Account menu"
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              onClick={() => setMenuOpen((o) => !o)}
+              className="flex items-center gap-1.5 text-studio-ink2 hover:text-studio-ink"
+            >
+              <span className="grid h-[34px] w-[34px] place-items-center overflow-hidden rounded-full bg-studio-grad text-xs font-extrabold text-white ring-2 ring-studio-violet ring-offset-2 ring-offset-studio-bg">
+                {user?.avatar_url ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={resolveRemoteAssetUrl(user.avatar_url)}
+                    alt=""
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  initialsOf(user?.display_name ?? user?.username)
+                )}
+              </span>
+              <ChevronDown
+                size={14}
+                className={cn("transition-transform", menuOpen && "rotate-180")}
               />
-            ) : (
-              initialsOf(user?.display_name ?? user?.username)
-            )}
-          </Link>
+            </button>
+            {menuOpen ? (
+              <div
+                role="menu"
+                className="absolute right-0 top-[calc(100%+8px)] z-[120] w-48 overflow-hidden rounded-xl border border-studio-line2 bg-studio-surface2 p-1 shadow-2xl"
+              >
+                <Link
+                  href="/studio/profile"
+                  role="menuitem"
+                  onClick={closeMenu}
+                  className="flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] font-semibold text-studio-ink2 hover:bg-white/5 hover:text-studio-ink"
+                >
+                  <User size={15} /> Profile
+                </Link>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={handleLogout}
+                  disabled={loggingOut}
+                  className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[13px] font-semibold text-studio-ink2 hover:bg-white/5 hover:text-studio-bad disabled:opacity-60"
+                >
+                  <LogOut size={15} />
+                  {loggingOut ? "Logging out…" : "Logout"}
+                </button>
+              </div>
+            ) : null}
+          </div>
         </div>
       </header>
 

@@ -6,6 +6,7 @@ import {
   DollarSign,
   Heart,
   Radio,
+  ShieldAlert,
   User,
   Wallet,
 } from "lucide-react";
@@ -87,7 +88,13 @@ export default function DashboardPage() {
     const completedRevenue = bookings
       .filter((b) => b.status === "completed")
       .reduce((sum, b) => sum + bookingAmount(b), 0);
-    return { todays, upcoming, pendingCount, completedRevenue };
+    return {
+      total: bookings.length,
+      todays,
+      upcoming,
+      pendingCount,
+      completedRevenue,
+    };
   }, [bookings, today]);
 
   const displayName = user?.display_name ?? user?.username ?? "DJ";
@@ -135,16 +142,45 @@ export default function DashboardPage() {
         </div>
       </div>
 
+      {/* KYC is mandatory — keep nagging until verified */}
+      {user && !user.kyc_verified ? (
+        <div className="mb-4 flex flex-wrap items-center gap-3.5 rounded-2xl border border-studio-warn/30 bg-studio-warn/10 p-4">
+          <span className="grid h-10 w-10 flex-none place-items-center rounded-xl bg-studio-warn/15 text-studio-warn">
+            <ShieldAlert size={18} />
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="text-[13.5px] font-bold text-studio-warn">
+              KYC verification required
+            </div>
+            <div className="text-[12.5px] text-studio-ink2">
+              Verify your identity to accept bookings and withdraw your
+              earnings.
+            </div>
+          </div>
+          <Link
+            href="/studio/profile"
+            className="inline-flex items-center gap-2 rounded-xl bg-studio-warn px-4 py-2 text-[13px] font-bold text-[#1a1203] hover:opacity-90"
+          >
+            Complete KYC
+          </Link>
+        </div>
+      ) : null}
+
       {/* KPIs */}
-      <div className="mb-4 grid grid-cols-5 gap-3.5 max-xl:grid-cols-3 max-md:grid-cols-2">
+      <div className="mb-4 grid grid-cols-6 gap-3.5 max-xl:grid-cols-3 max-md:grid-cols-2">
         <KpiCard
           hero
-          label="Completed Revenue"
+          label="Current Balance"
           value={fmtMoney(stats.completedRevenue)}
           sub="from completed bookings"
         />
         <KpiCard
-          label="Today's Bookings"
+          label="Total Bookings"
+          value={String(stats.total)}
+          sub="all time"
+        />
+        <KpiCard
+          label="Today's Event"
           value={String(stats.todays.length)}
           extra={
             stats.pendingCount > 0 ? (
@@ -299,7 +335,7 @@ export default function DashboardPage() {
                   <div className="min-w-0 flex-1 text-[12.5px]">
                     <b>All caught up</b>
                     <div className="text-[10.5px] text-studio-ink3">
-                      No booking requests waiting on a quote.
+                      No booking requests waiting for review.
                     </div>
                   </div>
                 </div>

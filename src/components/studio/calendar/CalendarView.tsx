@@ -66,6 +66,10 @@ function fmtHm(t: string): string {
   return d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
 }
 
+function isAllDay(startTime: string, endTime: string): boolean {
+  return startTime.startsWith("00:00") && endTime.startsWith("23:59");
+}
+
 function startOfWeek(d: Date): Date {
   const out = new Date(d);
   out.setDate(d.getDate() - d.getDay());
@@ -101,6 +105,7 @@ export default function CalendarView() {
   const [blockDate, setBlockDate] = useState(() => toIso(new Date()));
   const [blockStart, setBlockStart] = useState("20:00");
   const [blockEnd, setBlockEnd] = useState("23:59");
+  const [blockAllDay, setBlockAllDay] = useState(false);
   const [blockReason, setBlockReason] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -154,8 +159,8 @@ export default function CalendarView() {
     try {
       await blockSlot({
         date: blockDate,
-        startTime: `${blockStart}:00`,
-        endTime: `${blockEnd}:00`,
+        startTime: blockAllDay ? "00:00:00" : `${blockStart}:00`,
+        endTime: blockAllDay ? "23:59:00" : `${blockEnd}:00`,
         ...(blockReason.trim() ? { reason: blockReason.trim() } : {}),
       }).unwrap();
       setBlockReason("");
@@ -356,7 +361,10 @@ export default function CalendarView() {
                         )}
                         title={s.reason}
                       >
-                        {fmtHm(s.startTime)} · {s.reason || "Blocked"}
+                        {isAllDay(s.startTime, s.endTime)
+                          ? "All day"
+                          : fmtHm(s.startTime)}{" "}
+                        · {s.reason || "Blocked"}
                       </div>
                     ))}
                   </>
@@ -473,8 +481,9 @@ export default function CalendarView() {
                 id="block-start"
                 type="time"
                 value={blockStart}
+                disabled={blockAllDay}
                 onChange={(e) => setBlockStart(e.target.value)}
-                className={inputCls}
+                className={cn(inputCls, "disabled:opacity-40")}
               />
             </label>
             <label
@@ -486,10 +495,21 @@ export default function CalendarView() {
                 id="block-end"
                 type="time"
                 value={blockEnd}
+                disabled={blockAllDay}
                 onChange={(e) => setBlockEnd(e.target.value)}
-                className={inputCls}
+                className={cn(inputCls, "disabled:opacity-40")}
               />
             </label>
+            <div className="flex flex-col gap-1 text-xs font-bold text-studio-ink2">
+              All day
+              <div className="flex h-[34px] items-center">
+                <Toggle
+                  checked={blockAllDay}
+                  onChange={setBlockAllDay}
+                  label="Block all day"
+                />
+              </div>
+            </div>
             <label
               htmlFor="block-reason"
               className="flex min-w-40 flex-1 flex-col gap-1 text-xs font-bold text-studio-ink2"
@@ -528,7 +548,9 @@ export default function CalendarView() {
                     >
                       <span className="font-bold tabular-nums">{d.date}</span>
                       <span className="text-studio-ink2 tabular-nums">
-                        {fmtHm(s.startTime)} – {fmtHm(s.endTime)}
+                        {isAllDay(s.startTime, s.endTime)
+                          ? "All day"
+                          : `${fmtHm(s.startTime)} – ${fmtHm(s.endTime)}`}
                       </span>
                       {s.reason ? (
                         <span className="truncate text-studio-ink3">

@@ -120,7 +120,7 @@ export default function ProfileView() {
         <div>
           <h1 className="text-[22px] font-bold tracking-tight">Profile</h1>
           <p className="mt-0.5 text-[13px] text-studio-ink2">
-            What promoters and fans see on your public SpinLive page.
+            What listeners and fans see on your public SpinLive page.
           </p>
         </div>
         <div className="ml-auto flex items-center gap-3">
@@ -211,20 +211,8 @@ export default function ProfileView() {
             ))}
           </div>
 
-          <div className="mt-4 flex items-center justify-between rounded-xl border border-studio-line bg-white/[0.03] px-3.5 py-3">
-            <div className="text-left">
-              <div className="text-[12.5px] font-bold">Live status</div>
-              <div className="text-[11px] text-studio-ink2">
-                Managed from the Go Live studio
-              </div>
-            </div>
-            <Pill tone={user.is_live ? "live" : "muted"}>
-              {user.is_live ? "LIVE" : "Offline"}
-            </Pill>
-          </div>
-
           {user.kyc_verified ? (
-            <div className="mt-3 rounded-xl border border-studio-blue/25 bg-studio-blue/10 px-3.5 py-3 text-left">
+            <div className="mt-4 rounded-xl border border-studio-blue/25 bg-studio-blue/10 px-3.5 py-3 text-left">
               <div className="flex items-center gap-2 text-[12.5px] font-bold text-studio-blue">
                 <BadgeCheck size={15} /> Verified creator
               </div>
@@ -233,12 +221,12 @@ export default function ProfileView() {
               </div>
             </div>
           ) : (
-            <div className="mt-3 rounded-xl border border-studio-warn/25 bg-studio-warn/10 px-3.5 py-3 text-left">
+            <div className="mt-4 rounded-xl border border-studio-warn/25 bg-studio-warn/10 px-3.5 py-3 text-left">
               <div className="text-[12.5px] font-bold text-studio-warn">
-                Verification pending
+                KYC required
               </div>
               <div className="mt-0.5 text-[11px] text-studio-ink2">
-                Complete KYC to unlock payouts.
+                Complete KYC to accept bookings and unlock payouts.
               </div>
             </div>
           )}
@@ -264,7 +252,7 @@ export default function ProfileView() {
               rows={3}
               value={bio}
               onChange={(e) => setBio(e.target.value)}
-              placeholder="Tell promoters and fans what your sets are like."
+              placeholder="Tell listeners and fans what your sets are like."
               aria-label="Bio"
             />
           </SectionCard>
@@ -341,7 +329,7 @@ export default function ProfileView() {
                 aria-label="Location"
               />
               <Micro className="mt-2.5">
-                Helps local promoters find you in discovery
+                Helps local listeners find you in discovery
               </Micro>
             </SectionCard>
 

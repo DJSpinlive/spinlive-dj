@@ -60,14 +60,27 @@ export interface Notification {
   unread: boolean;
 }
 
+export type RevenueSource = "Booking" | "Tip" | "Song request";
+export type TransactionType = RevenueSource | "Withdrawal";
+
 export interface Transaction {
   id: string;
+  /** ISO date, YYYY-MM-DD */
   date: string;
-  customer: string;
-  kind: "Booking" | "Tip" | "Song request";
+  type: TransactionType;
   amount: number;
   status: "completed" | "pending" | "failed";
+  /** Only set for booking revenue. */
+  eventType?: string;
 }
+
+export const EVENT_TYPES = [
+  "Wedding",
+  "Club Night",
+  "Corporate",
+  "Birthday",
+  "Private Party",
+] as const;
 
 export const kpis = {
   totalEarnings: 24850,
@@ -75,7 +88,7 @@ export const kpis = {
   upcomingEvents: 8,
   followers: 12480,
   pendingPayout: 1240,
-  withdrawable: 3420,
+  balance: 3420,
   tipsTotal: 4210,
   bookingRevenue: 19100,
 };
@@ -88,21 +101,6 @@ export const weeklyEarnings = [
   { day: "Wed", amount: 690 },
   { day: "Thu", amount: 940 },
   { day: "Fri", amount: 1280 },
-];
-
-export const revenueTrend = [
-  { month: "Aug", revenue: 1450 },
-  { month: "Sep", revenue: 1720 },
-  { month: "Oct", revenue: 1610 },
-  { month: "Nov", revenue: 2050 },
-  { month: "Dec", revenue: 2890 },
-  { month: "Jan", revenue: 2140 },
-  { month: "Feb", revenue: 2380 },
-  { month: "Mar", revenue: 2620 },
-  { month: "Apr", revenue: 2510 },
-  { month: "May", revenue: 3040 },
-  { month: "Jun", revenue: 3310 },
-  { month: "Jul", revenue: 1130 },
 ];
 
 export const earningsBySource = [
@@ -434,64 +432,74 @@ export const notifications: Notification[] = [
   },
 ];
 
-export const transactions: Transaction[] = [
-  {
-    id: "tx-1",
-    date: "Jul 3, 2026",
-    customer: "Livestream tips (32)",
-    kind: "Tip",
-    amount: 342,
-    status: "completed",
-  },
-  {
-    id: "tx-2",
-    date: "Jul 1, 2026",
-    customer: "Harlow Lounge",
-    kind: "Booking",
-    amount: 700,
-    status: "completed",
-  },
-  {
-    id: "tx-3",
-    date: "Jun 28, 2026",
-    customer: "Livestream requests (11)",
-    kind: "Song request",
-    amount: 165,
-    status: "completed",
-  },
-  {
-    id: "tx-4",
-    date: "Jun 24, 2026",
-    customer: "Ivy & James Carter",
-    kind: "Booking",
-    amount: 1500,
-    status: "completed",
-  },
-  {
-    id: "tx-5",
-    date: "Jun 21, 2026",
-    customer: "Noor Events",
-    kind: "Booking",
-    amount: 2200,
-    status: "completed",
-  },
-  {
-    id: "tx-6",
-    date: "Jun 20, 2026",
-    customer: "Livestream tips (18)",
-    kind: "Tip",
-    amount: 204,
-    status: "completed",
-  },
-  {
-    id: "tx-7",
-    date: "Jul 4, 2026",
-    customer: "Marcus Webb (deposit)",
-    kind: "Booking",
-    amount: 400,
-    status: "pending",
-  },
-];
+/* Deterministic mock ledger covering the last 12 months — replaced by the
+ * payments service once it lands. */
+function seeded(seed: number) {
+  let x = seed;
+  return () => {
+    x = (x * 16807) % 2147483647;
+    return (x - 1) / 2147483646;
+  };
+}
+
+function isoDaysAgo(days: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() - days);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function buildLedger(): Transaction[] {
+  const rand = seeded(42);
+  const out: Transaction[] = [];
+  let n = 1;
+  for (let day = 364; day >= 0; day -= 1) {
+    const date = isoDaysAgo(day);
+    if (rand() < 0.18) {
+      out.push({
+        id: `TX-${String(n).padStart(5, "0")}`,
+        date,
+        type: "Booking",
+        eventType: EVENT_TYPES[Math.floor(rand() * EVENT_TYPES.length)],
+        amount: Math.round(300 + rand() * 1900),
+        status: day < 3 ? "pending" : "completed",
+      });
+      n += 1;
+    }
+    if (rand() < 0.35) {
+      out.push({
+        id: `TX-${String(n).padStart(5, "0")}`,
+        date,
+        type: "Tip",
+        amount: Math.round(20 + rand() * 320),
+        status: "completed",
+      });
+      n += 1;
+    }
+    if (rand() < 0.22) {
+      out.push({
+        id: `TX-${String(n).padStart(5, "0")}`,
+        date,
+        type: "Song request",
+        amount: Math.round(10 + rand() * 140),
+        status: rand() < 0.04 ? "failed" : "completed",
+      });
+      n += 1;
+    }
+    if (day % 30 === 15) {
+      out.push({
+        id: `TX-${String(n).padStart(5, "0")}`,
+        date,
+        type: "Withdrawal",
+        amount: Math.round(1200 + rand() * 1800),
+        status: day < 20 ? "pending" : "completed",
+      });
+      n += 1;
+    }
+  }
+  return out.reverse();
+}
+
+export const transactions: Transaction[] = buildLedger();
 
 export const genres = [
   "Deep House",

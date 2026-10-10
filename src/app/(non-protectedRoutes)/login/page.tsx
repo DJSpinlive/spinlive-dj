@@ -83,8 +83,8 @@ export default function LoginPage() {
                 Welcome back to your interactive DJ world.
               </h1>
               <p className="mt-3 max-w-sm text-sm leading-relaxed text-[#9aa5bc]">
-                Sign in and continue enjoying live music moments tailored for
-                your community.
+                Sign in to manage your bookings, go live and track your
+                earnings.
               </p>
             </div>
 
@@ -103,20 +103,11 @@ export default function LoginPage() {
           </section>
 
           <section className="w-full p-4 sm:p-8 md:p-10">
-            <button
-              type="button"
-              onClick={() => router.back()}
-              className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-[#1e2a46] bg-[#050d1b] text-xl text-[#c5cee0]"
-              aria-label="Go back"
-            >
-              ←
-            </button>
-
-            <h2 className="mt-6 text-3xl font-semibold leading-tight text-white">
+            <h2 className="text-3xl font-semibold leading-tight text-white">
               Welcome Back
             </h2>
             <p className="mt-2 max-w-sm text-base leading-6 text-[#9da8bf]">
-              Log in to continue your interactive DJ experience.
+              Log in to your SpinLive DJ Studio.
             </p>
 
             <form className="mt-8 space-y-5" onSubmit={handleSubmit(onSubmit)}>
