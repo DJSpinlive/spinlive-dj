@@ -1,5 +1,12 @@
 export interface CreateStreamRequest {
   title: string; // max 200 chars
+  /** `blob_url` from POST /streams/thumbnail-upload (https, max 500 chars) */
+  thumbnail_url?: string;
+}
+
+/** POST /streams/thumbnail-upload — resized to ≤1280×720 JPEG server-side. */
+export interface ThumbnailUploadResponse {
+  blob_url: string;
 }
 
 /** Credentials returned when creating or resuming a stream. */
@@ -19,6 +26,7 @@ export interface StreamCredentials {
   livekit_publish_token: string;
   /** LiveKit participant identity the token was minted for, e.g. "dj-dj_42". */
   livekit_publisher_identity?: string;
+  thumbnail_url?: string;
 }
 
 /**
@@ -38,6 +46,7 @@ export interface StreamState {
   bitrate_kbps?: string;
   hls_url?: string;
   rtmp_url?: string;
+  thumbnail_url?: string;
   chat_ticket_url?: string;
   chat_ws_url?: string;
   [key: string]: string | undefined;
@@ -50,6 +59,7 @@ export interface StreamSession {
   dj_user_id: string;
   dj_name: string;
   title: string;
+  thumbnail_url?: string;
   started_at: string; // ISO timestamp, e.g. "2026-04-27T18:19:40.816Z"
   ended_at: string; // ISO timestamp, e.g. "2026-04-27T18:19:40.816Z"
   duration_seconds: number;

@@ -5,6 +5,7 @@ import {
   Check,
   Eye,
   GripVertical,
+  ImagePlus,
   ListMusic,
   Loader2,
   Megaphone,
@@ -35,7 +36,11 @@ import {
   SectionCard,
 } from "@/components/studio/ui";
 import { cn } from "@/lib/utils";
-import { useGetUserQuery } from "@/store/api";
+import { useGetUserQuery, useUploadStreamThumbnailMutation } from "@/store/api";
+import { getErrorMessage } from "@/utilities/helpers";
+
+const THUMBNAIL_TYPES = ["image/jpeg", "image/png", "image/webp"];
+const THUMBNAIL_MAX_BYTES = 10 * 1024 * 1024;
 
 type RailTab = "requests" | "chat" | "analytics";
 
@@ -194,6 +199,97 @@ function Field({
   );
 }
 
+/** Uploads a preview image; the returned blob_url rides along on createStream. */
+function StreamThumbnailField({
+  value,
+  onChange,
+  disabled,
+}: {
+  value: string | null;
+  onChange: (_url: string | null) => void;
+  disabled: boolean;
+}) {
+  const [upload, { isLoading }] = useUploadStreamThumbnailMutation();
+  const [error, setError] = useState<string | null>(null);
+
+  const pick = async (file: File | undefined) => {
+    setError(null);
+    if (!file) return;
+    if (!THUMBNAIL_TYPES.includes(file.type)) {
+      setError("Use a JPEG, PNG or WebP image.");
+      return;
+    }
+    if (file.size > THUMBNAIL_MAX_BYTES) {
+      setError("Image must be 10 MB or smaller.");
+      return;
+    }
+    const form = new FormData();
+    form.append("file", file);
+    try {
+      const res = await upload(form).unwrap();
+      onChange(res.blob_url);
+    } catch (err: unknown) {
+      setError(
+        getErrorMessage(err, { fallbackMessage: "Thumbnail upload failed." })
+      );
+    }
+  };
+
+  return (
+    <Field id="stream-thumbnail" label="Thumbnail">
+      <div className="flex items-center gap-3">
+        <div className="grid aspect-video w-24 shrink-0 place-items-center overflow-hidden rounded-lg border border-studio-line bg-studio-surface">
+          {value ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={value}
+              alt="Stream thumbnail"
+              className="h-full w-full object-cover"
+            />
+          ) : (
+            <ImagePlus size={16} className="text-studio-ink3" />
+          )}
+        </div>
+        <label
+          htmlFor="stream-thumbnail"
+          className={cn(
+            "cursor-pointer rounded-lg border border-studio-line px-2.5 py-1.5 text-xs font-bold text-studio-ink2 hover:text-studio-ink",
+            (disabled || isLoading) && "pointer-events-none opacity-50"
+          )}
+        >
+          {isLoading && "Uploading…"}
+          {!isLoading && (value ? "Replace" : "Upload image")}
+          <input
+            id="stream-thumbnail"
+            type="file"
+            accept={THUMBNAIL_TYPES.join(",")}
+            className="sr-only"
+            disabled={disabled || isLoading}
+            onChange={(e) => {
+              pick(e.target.files?.[0]);
+              e.target.value = "";
+            }}
+          />
+        </label>
+        {value && !disabled ? (
+          <button
+            type="button"
+            onClick={() => onChange(null)}
+            className="text-xs font-semibold text-studio-ink3 hover:text-studio-ink"
+          >
+            Remove
+          </button>
+        ) : null}
+      </div>
+      {error ? (
+        <p role="alert" className="text-xs font-semibold text-studio-live">
+          {error}
+        </p>
+      ) : null}
+    </Field>
+  );
+}
+
 function ControlButton({
   on,
   onClick,
@@ -290,6 +386,8 @@ export default function GoLiveStudio() {
     live,
     title,
     setTitle,
+    thumbnailUrl,
+    setThumbnailUrl,
     creating,
     ending,
     toggleLive,
@@ -684,6 +782,11 @@ export default function GoLiveStudio() {
                 onChange={(e) => setTitle(e.target.value)}
               />
             </Field>
+            <StreamThumbnailField
+              value={thumbnailUrl}
+              onChange={setThumbnailUrl}
+              disabled={live}
+            />
             <Field id="stream-chat-status" label="Chat">
               <div
                 id="stream-chat-status"

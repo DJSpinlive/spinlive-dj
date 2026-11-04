@@ -1,7 +1,9 @@
 import type { DjReview, GetDjReviewsResponse } from "@/types/dj.types";
 import {
+  AcceptTermsRequest,
   Genre,
   SetLiveStatusRequest,
+  SetVisibilityRequest,
   UpdateAvailabilityRequest,
   UpdateDjGenresRequest,
   UpdateUserRequest,
@@ -141,6 +143,38 @@ export const userApi = baseSlice.injectEndpoints({
       invalidatesTags: ["User"],
     }),
 
+    /** Hide (disable) or restore the DJ profile. Existing bookings are kept. */
+    setProfileVisibility: builder.mutation<User, SetVisibilityRequest>({
+      query: (body) => ({
+        url: `${BASE_PATHS.USER_SERVICE}/me/visibility`,
+        method: "PUT",
+        body,
+      }),
+      transformResponse: (response: unknown) => normalizeMePayload(response),
+      invalidatesTags: ["User"],
+    }),
+
+    /** Record acceptance of a terms version (stamps terms_accepted_at). */
+    acceptTerms: builder.mutation<User, AcceptTermsRequest>({
+      query: (body) => ({
+        url: `${BASE_PATHS.USER_SERVICE}/me/terms`,
+        method: "POST",
+        body,
+      }),
+      transformResponse: (response: unknown) => normalizeMePayload(response),
+      invalidatesTags: ["User"],
+    }),
+
+    /** Flip onboarding_completed once the DJ finishes profile setup. */
+    completeOnboarding: builder.mutation<User, void>({
+      query: () => ({
+        url: `${BASE_PATHS.USER_SERVICE}/me/onboarding/complete`,
+        method: "POST",
+      }),
+      transformResponse: (response: unknown) => normalizeMePayload(response),
+      invalidatesTags: ["User"],
+    }),
+
     /** Reviews left on a DJ profile — pass the DJ's own id to see their reviews. */
     getDjReviews: builder.query<GetDjReviewsResponse, { djId: string }>({
       query: ({ djId }) => ({
@@ -171,5 +205,8 @@ export const {
   useUpdateDjGenresMutation,
   useUpdateAvailabilityMutation,
   useSetLiveStatusMutation,
+  useSetProfileVisibilityMutation,
+  useAcceptTermsMutation,
+  useCompleteOnboardingMutation,
   useGetDjReviewsQuery,
 } = userApi;

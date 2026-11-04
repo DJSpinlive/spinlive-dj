@@ -13,6 +13,8 @@ export interface User {
   hourly_rate: number | null;
   location: string | null;
   is_live: boolean;
+  /** false = DJ disabled their account (hidden from discovery/bookings). */
+  is_public?: boolean;
   kyc_verified: boolean;
   rating_avg: number;
   rating_count: number;
@@ -28,10 +30,24 @@ export interface User {
   bookings_count?: number;
   total_bookings?: number;
   completed_bookings?: number;
+  first_name?: string | null;
+  last_name?: string | null;
+  /** YYYY-MM-DD */
+  date_of_birth?: string | null;
+  onboarding_completed?: boolean;
+  terms_version?: string | null;
+  /** ISO timestamp */
+  terms_accepted_at?: string | null;
+  /** DJ `/me` only — mirrors payments wallet balances */
+  wallet_balances?: Record<string, unknown>[] | null;
 }
 
 export interface UpdateUserRequest {
   username?: string;
+  first_name?: string | null; // max 80
+  last_name?: string | null; // max 80
+  /** YYYY-MM-DD */
+  date_of_birth?: string | null;
   display_name?: string;
   bio?: string;
   genres?: string[];
@@ -51,6 +67,10 @@ export interface UpdateAvailabilityRequest {
   slots: AvailabilitySlot[];
 }
 
+export interface SetVisibilityRequest {
+  is_public: boolean;
+}
+
 export interface UploadUserAvatarResponse {
   avatar_url: string;
   content_type: string;
@@ -68,6 +88,10 @@ export interface Genre {
 
 export interface UpdateDjGenresRequest {
   genre_slugs: string[]; // max 20
+}
+
+export interface AcceptTermsRequest {
+  version: string; // 1–40 chars
 }
 
 export interface SetLiveStatusRequest {

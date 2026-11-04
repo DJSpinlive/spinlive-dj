@@ -2,7 +2,7 @@
 
 import { yupResolver } from "@hookform/resolvers/yup";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { SubmitHandler, useForm } from "react-hook-form";
 import * as yup from "yup";
 
@@ -12,7 +12,7 @@ import { useLoginUserMutation } from "@/store/api";
 import { useAppDispatch } from "@/store/hooks";
 import { refreshTokenSuccess } from "@/store/slices/authSlice";
 import { setAuthTokensToCookies } from "@/utilities/clientCookies";
-import { getErrorMessage } from "@/utilities/helpers";
+import { getErrorCode, getErrorMessage } from "@/utilities/helpers";
 
 const loginSchema = yup
   .object({
@@ -35,10 +35,12 @@ export default function LoginPage() {
   const router = useRouter();
   const [isPasswordVisible, setIsPasswordVisible] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [verifiedNotice, setVerifiedNotice] = useState(false);
   const [loginUser] = useLoginUserMutation();
   const {
     register,
     handleSubmit,
+    setValue,
     formState: { errors, isSubmitting },
   } = useForm<LoginFormValues>({
     resolver: yupResolver(loginSchema),
@@ -48,6 +50,14 @@ export default function LoginPage() {
     },
     mode: "onBlur",
   });
+
+  // Coming back from /verify-email: prefill the address and confirm success
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const email = params.get("email");
+    if (email) setValue("email", email);
+    setVerifiedNotice(params.get("verified") === "1");
+  }, [setValue]);
 
   const onSubmit: SubmitHandler<LoginFormValues> = async (values) => {
     setSubmitError(null);
@@ -62,11 +72,16 @@ export default function LoginPage() {
       );
       router.push("/studio");
     } catch (error: unknown) {
-      setSubmitError(
-        getErrorMessage(error, {
-          fallbackMessage: "Unable to log in. Please try again.",
-        })
-      );
+      const message = getErrorMessage(error, {
+        fallbackMessage: "Unable to log in. Please try again.",
+      });
+      // Unverified accounts get bounced to the OTP screen
+      const code = getErrorCode(error) ?? "";
+      if (/verif/i.test(code) || /not verified|verify your/i.test(message)) {
+        router.push(`/verify-email?email=${encodeURIComponent(values.email)}`);
+        return;
+      }
+      setSubmitError(message);
     }
   };
 
@@ -117,6 +132,14 @@ export default function LoginPage() {
                   className="rounded-lg border border-[#f87171]/50 bg-[#3c1f2a]/60 px-3 py-2 text-sm text-[#fecaca]"
                 >
                   {submitError}
+                </p>
+              )}
+              {!submitError && verifiedNotice && (
+                <p
+                  role="status"
+                  className="rounded-lg border border-[#6f57f3]/40 bg-[#6f57f3]/10 px-3 py-2 text-sm text-[#d5cbff]"
+                >
+                  Email verified — log in to continue.
                 </p>
               )}
 

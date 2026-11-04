@@ -83,6 +83,9 @@ export interface StreamSessionValue {
   live: boolean;
   title: string;
   setTitle: (_title: string) => void;
+  /** Uploaded preview image (`blob_url`), sent as thumbnail_url on create. */
+  thumbnailUrl: string | null;
+  setThumbnailUrl: (_url: string | null) => void;
   creating: boolean;
   ending: boolean;
   toggleLive: () => Promise<void>;
@@ -159,6 +162,7 @@ export function StreamSessionProvider({ children }: { children: ReactNode }) {
 
   const [creds, setCreds] = useState<StreamCredentials | null>(null);
   const [title, setTitle] = useState("Friday Deep House Sessions");
+  const [thumbnailUrl, setThumbnailUrl] = useState<string | null>(null);
   const [live, setLive] = useState(false);
   const [duration, setDuration] = useState(0);
   const [tips, setTips] = useState(0);
@@ -527,7 +531,10 @@ export function StreamSessionProvider({ children }: { children: ReactNode }) {
       return;
     }
     try {
-      const credentials = await createStream({ title: streamTitle }).unwrap();
+      const credentials = await createStream({
+        title: streamTitle,
+        thumbnail_url: thumbnailUrl ?? undefined,
+      }).unwrap();
       setCreds(credentials);
       setLiveStatus({ is_live: true });
       setLive(true);
@@ -597,6 +604,7 @@ export function StreamSessionProvider({ children }: { children: ReactNode }) {
     live,
     creds,
     title,
+    thumbnailUrl,
     duration,
     peak,
     tips,
@@ -676,6 +684,8 @@ export function StreamSessionProvider({ children }: { children: ReactNode }) {
       live,
       title,
       setTitle,
+      thumbnailUrl,
+      setThumbnailUrl,
       creating,
       ending,
       toggleLive,
@@ -724,6 +734,7 @@ export function StreamSessionProvider({ children }: { children: ReactNode }) {
       creds,
       live,
       title,
+      thumbnailUrl,
       creating,
       ending,
       toggleLive,

@@ -15,19 +15,28 @@ import {
   YAxis,
 } from "recharts";
 
-import {
-  earningsBySource,
-  monthlyComparison,
-  weeklyEarnings,
-} from "@/lib/studio/data";
 import { RevenuePoint } from "@/lib/studio/earnings";
+
+export interface SourceSlice {
+  name: string;
+  value: number;
+}
+
+export interface MonthComparison {
+  month: string;
+  thisYear: number;
+  lastYear: number;
+}
 
 /* Validated categorical palette (dark surface #0D1117, worst adjacent CVD ΔE 18.1) */
 export const SERIES = ["#8b5cf6", "#0284c7", "#ec4899", "#d97706"] as const;
 const GRID = "rgba(255,255,255,0.06)";
 const AXIS = "#666B85";
 
-const fmtUsd = (v: number) => `$${v.toLocaleString()}`;
+const fmtUsd = (v: number) =>
+  `$${v.toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
+const fmtAxis = (v: number) =>
+  v === 0 ? "0" : v < 1000 ? `$${v}` : `$${+(v / 1000).toFixed(1)}k`;
 
 interface TooltipPayloadItem {
   name?: string;
@@ -77,16 +86,13 @@ function DarkTooltip({
 const axisTick = { fill: AXIS, fontSize: 11 };
 
 /* ---------- Dashboard: weekly earnings ---------- */
-export function WeeklyEarningsChart() {
+export function WeeklyEarningsChart({ data }: { data: RevenuePoint[] }) {
   return (
     <ResponsiveContainer width="100%" height={220}>
-      <BarChart
-        data={weeklyEarnings}
-        margin={{ top: 8, right: 4, left: -14, bottom: 0 }}
-      >
+      <BarChart data={data} margin={{ top: 8, right: 4, left: -14, bottom: 0 }}>
         <CartesianGrid stroke={GRID} vertical={false} />
         <XAxis
-          dataKey="day"
+          dataKey="label"
           tickLine={false}
           axisLine={false}
           tick={axisTick}
@@ -95,14 +101,14 @@ export function WeeklyEarningsChart() {
           tickLine={false}
           axisLine={false}
           tick={axisTick}
-          tickFormatter={(v: number) => (v === 0 ? "0" : `$${v / 1000}k`)}
+          tickFormatter={fmtAxis}
         />
         <Tooltip
           content={<DarkTooltip />}
           cursor={{ fill: "rgba(255,255,255,0.04)" }}
         />
         <Bar
-          dataKey="amount"
+          dataKey="revenue"
           name="Earnings"
           fill={SERIES[0]}
           radius={[4, 4, 0, 0]}
@@ -142,9 +148,7 @@ export function RevenueTrendChart({
           tickLine={false}
           axisLine={false}
           tick={axisTick}
-          tickFormatter={(v: number) =>
-            v === 0 ? "0" : v < 1000 ? `$${v}` : `$${+(v / 1000).toFixed(1)}k`
-          }
+          tickFormatter={fmtAxis}
         />
         <Tooltip
           content={<DarkTooltip />}
@@ -165,15 +169,15 @@ export function RevenueTrendChart({
 }
 
 /* ---------- Earnings: by source donut ---------- */
-export function SourceDonut() {
-  const total = earningsBySource.reduce((s, d) => s + d.value, 0);
+export function SourceDonut({ data }: { data: SourceSlice[] }) {
+  const total = data.reduce((s, d) => s + d.value, 0);
   return (
     <div className="flex items-center gap-5">
       <div className="relative h-[150px] w-[150px] flex-none">
         <ResponsiveContainer width="100%" height="100%">
           <PieChart>
             <Pie
-              data={earningsBySource}
+              data={total > 0 ? data : [{ name: "None", value: 1 }]}
               dataKey="value"
               nameKey="name"
               innerRadius={48}
@@ -181,9 +185,11 @@ export function SourceDonut() {
               paddingAngle={3}
               strokeWidth={0}
             >
-              {earningsBySource.map((d, i) => (
-                <Cell key={d.name} fill={SERIES[i]} />
-              ))}
+              {total > 0 ? (
+                data.map((d, i) => <Cell key={d.name} fill={SERIES[i]} />)
+              ) : (
+                <Cell fill={GRID} />
+              )}
             </Pie>
             <Tooltip content={<DarkTooltip />} />
           </PieChart>
@@ -200,7 +206,7 @@ export function SourceDonut() {
         </div>
       </div>
       <div className="flex flex-1 flex-col gap-2.5">
-        {earningsBySource.map((d, i) => (
+        {data.map((d, i) => (
           <div key={d.name} className="flex items-center gap-2.5 text-[12.5px]">
             <span
               className="h-2.5 w-2.5 flex-none rounded-sm"
@@ -208,7 +214,7 @@ export function SourceDonut() {
             />
             <span className="font-semibold">{d.name}</span>
             <span className="ml-auto font-extrabold tabular-nums">
-              {Math.round((d.value / total) * 100)}%
+              {total > 0 ? Math.round((d.value / total) * 100) : 0}%
             </span>
             <span className="w-16 text-right tabular-nums text-studio-ink2">
               {fmtUsd(d.value)}
@@ -221,12 +227,12 @@ export function SourceDonut() {
 }
 
 /* ---------- Earnings: monthly comparison ---------- */
-export function MonthlyComparisonChart() {
+export function MonthlyComparisonChart({ data }: { data: MonthComparison[] }) {
   return (
     <div>
       <ResponsiveContainer width="100%" height={210}>
         <BarChart
-          data={monthlyComparison}
+          data={data}
           margin={{ top: 8, right: 4, left: -14, bottom: 0 }}
           barGap={2}
         >
@@ -241,7 +247,7 @@ export function MonthlyComparisonChart() {
             tickLine={false}
             axisLine={false}
             tick={axisTick}
-            tickFormatter={(v: number) => (v === 0 ? "0" : `$${v / 1000}k`)}
+            tickFormatter={fmtAxis}
           />
           <Tooltip
             content={<DarkTooltip />}
@@ -249,14 +255,14 @@ export function MonthlyComparisonChart() {
           />
           <Bar
             dataKey="thisYear"
-            name="2026"
+            name="This year"
             fill={SERIES[0]}
             radius={[4, 4, 0, 0]}
             maxBarSize={18}
           />
           <Bar
             dataKey="lastYear"
-            name="2025"
+            name="Last year"
             fill={SERIES[1]}
             radius={[4, 4, 0, 0]}
             maxBarSize={18}
@@ -269,14 +275,14 @@ export function MonthlyComparisonChart() {
             className="h-2.5 w-2.5 rounded-sm"
             style={{ background: SERIES[0] }}
           />{" "}
-          2026
+          This year
         </span>
         <span className="flex items-center gap-1.5">
           <span
             className="h-2.5 w-2.5 rounded-sm"
             style={{ background: SERIES[1] }}
           />{" "}
-          2025
+          Last year
         </span>
       </div>
     </div>

@@ -22,7 +22,18 @@ import {
   Pill,
   SectionCard,
 } from "@/components/studio/ui";
-import { useGetBookingsQuery, useGetUserQuery } from "@/store/api";
+import {
+  fillTrend,
+  fmtMinor,
+  localTimezone,
+  trendFrom,
+} from "@/lib/studio/earnings";
+import {
+  useGetBookingsQuery,
+  useGetEarningsQuery,
+  useGetEarningsTrendQuery,
+  useGetUserQuery,
+} from "@/store/api";
 import { Booking } from "@/types/bookings.types";
 
 const perf = [
@@ -66,14 +77,24 @@ function fmtTime(t: string) {
   return d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
 }
 
+/** Local calendar date — toISOString() would roll over at UTC midnight. */
 function isoToday(): string {
-  return new Date().toISOString().slice(0, 10);
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
 export default function DashboardPage() {
   const { data: user } = useGetUserQuery();
   const { data: bookings = [], isLoading: bookingsLoading } =
     useGetBookingsQuery({});
+  const { data: earnings } = useGetEarningsQuery();
+  const weekFrom = useMemo(() => trendFrom("day", 7), []);
+  const { data: weekPoints = [] } = useGetEarningsTrendQuery({
+    groupBy: "day",
+    from: weekFrom,
+    timezone: localTimezone(),
+  });
+  const weekly = useMemo(() => fillTrend(weekPoints, "day", 7), [weekPoints]);
 
   const today = isoToday();
   const stats = useMemo(() => {
@@ -85,15 +106,11 @@ export default function DashboardPage() {
     const pendingCount = active.filter(
       (b) => b.status === "pending_dj_review"
     ).length;
-    const completedRevenue = bookings
-      .filter((b) => b.status === "completed")
-      .reduce((sum, b) => sum + bookingAmount(b), 0);
     return {
       total: bookings.length,
       todays,
       upcoming,
       pendingCount,
-      completedRevenue,
     };
   }, [bookings, today]);
 
@@ -171,8 +188,15 @@ export default function DashboardPage() {
         <KpiCard
           hero
           label="Current Balance"
-          value={fmtMoney(stats.completedRevenue)}
-          sub="from completed bookings"
+          value={
+            earnings
+              ? fmtMinor(
+                  earnings.availableBalanceMinor,
+                  earnings.defaultCurrency ?? "USD"
+                )
+              : "—"
+          }
+          sub="available to withdraw"
         />
         <KpiCard
           label="Total Bookings"
@@ -221,7 +245,7 @@ export default function DashboardPage() {
             >
               Weekly Earnings
             </CardTitle>
-            <WeeklyEarningsChart />
+            <WeeklyEarningsChart data={weekly} />
           </SectionCard>
 
           <SectionCard>

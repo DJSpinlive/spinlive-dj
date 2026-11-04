@@ -71,10 +71,12 @@ export interface BookingHistoryEntry {
 /** Block a time slot on the DJ's own calendar. */
 export interface AvailabilityBlockRequest {
   date: string; // e.g., "2026-07-12"
-  /** Time of day, "HH:MM:SS". */
-  startTime: string;
-  /** Time of day, "HH:MM:SS". */
-  endTime: string;
+  /** Time of day, "HH:MM:SS". Omit when `allDay`. */
+  startTime?: string;
+  /** Time of day, "HH:MM:SS". Omit when `allDay`. */
+  endTime?: string;
+  /** Backend blocks 00:00–23:59. */
+  allDay?: boolean;
   reason?: string; // max 500 chars
 }
 
@@ -101,4 +103,17 @@ export interface BookingAvailability {
   availableSlots: AvailabilityWindow[];
   bookedSlots: AvailabilityWindow[];
   blockedSlots: BlockedSlot[];
+}
+
+/** Fan's 1–5 rating of a completed booking (separate from the DJ-level rating). */
+export interface BookingReview {
+  id: string;
+  bookingId: string;
+  djId: string;
+  reviewerId: string;
+  reviewerDisplayName: string;
+  rating: number;
+  comment: string | null;
+  createdAt: string;
+  updatedAt: string;
 }

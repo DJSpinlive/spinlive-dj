@@ -1,0 +1,97 @@
+DJ PAYOUTS - FRONTEND + BACKEND GUIDE
+=====================================================================
+Audience: frontend (A2-A4), backend/ops (A5-A7).
+=====================================================================
+
+DJ PAYOUTS (wallet -> Stripe Connect)
+
+A1. HOW IT WORKS
+----------------
+Fan payments (tips, bookings) land on the PLATFORM Stripe balance. The DJ's
+share is tracked in a wallet ledger in the payment service. A payout:
+
+  1. DJ asks to withdraw an amount (or everything).
+  2. Payment service debits the wallet (committed immediately) and records a
+     payout (status "pending").
+  3. It asks Stripe to Transfer that amount to the DJ's Connect account.
+  4. Success -> status "completed". Stripe then pays the DJ's bank on its own
+     schedule (usually 2-7 days; the DJ sees it in their Stripe Express page).
+     Stripe rejects the transfer -> status "failed" and the money is returned
+     to the wallet. Outcome unknown (network error) -> stays "pending" and is
+     retried automatically with the same idempotency key (no double payment).
+
+Rules:
+  - DJs only. The DJ must have finished Stripe Connect onboarding and be
+    payout-eligible (the server re-checks with Stripe at withdrawal time).
+  - Minimum withdrawal: 1000 minor units (10.00) per payout. Setting:
+    PAYOUT_MIN_MINOR. GET /payouts returns the current value.
+  - One withdrawal can't exceed the balance in that currency.
+  - Each currency in the wallet is withdrawn separately.
+
+A2. ENDPOINTS THE FRONTEND USES  (Authorization: Bearer <DJ JWT>)
+-----------------------------------------------------------------
++----------------------+-------------------------------------+-----------------------------------------------+
+| Purpose              | Endpoint                            | Notes                                         |
++----------------------+-------------------------------------+-----------------------------------------------+
+| Show balance         | GET  /api/v1/payments/wallet        | Existing. balances[] per currency (minor).    |
+| Connect status       | GET  /api/v1/payments/connect/status| Existing. Show "Withdraw" only if             |
+|                      |                                     | payoutEligible is true.                       |
+| Start onboarding     | POST /api/v1/payments/connect/onboarding | Existing. Redirect DJ to returned URL.   |
+| WITHDRAW             | POST /api/v1/payments/payouts       | NEW. Header Idempotency-Key REQUIRED.         |
+| Payout history       | GET  /api/v1/payments/payouts       | NEW. { minPayoutMinor, payouts: [...] }.      |
+| Earnings summary     | GET  /api/v1/payments/earnings      | Existing. totalEarned is now                  |
+|                      |                                     | available + paidOut (was just available).     |
++----------------------+-------------------------------------+-----------------------------------------------+
+
+A3. POST /api/v1/payments/payouts
+---------------------------------
+Headers:  Authorization: Bearer <token>
+          Idempotency-Key: <unique string per click, e.g. a UUID, max 128 chars>
+Body (optional; all fields optional):
+  { "amountMinor": 45000, "currency": "USD" }
+  - Omit amountMinor to withdraw the whole balance of that currency.
+  - Omit currency to use the DJ's Connect default currency.
+
+Response 201:
+  {
+    "id": "uuid",
+    "status": "completed",         // pending | completed | failed
+    "amountMinor": 45000,
+    "currency": "USD",
+    "failureCode": null,
+    "failureMessage": null,
+    "createdAt": "...",
+    "completedAt": "..."
+  }
+
+IMPORTANT: a Stripe rejection is returned as 201 with status "failed" (and
+failureMessage); the money is already back in the wallet. Show the message.
+status "pending" means "in progress, we'll finish it" - show "Processing" and
+refresh via GET /payouts. Do not retry with a NEW Idempotency-Key while a
+payout is pending.
+
+Errors:
+  400  missing/too long Idempotency-Key; amount below minimum; unsupported currency
+  401  missing/invalid token
+  403  caller is not a DJ
+  409  "Complete Stripe Connect onboarding before withdrawing"
+       "Stripe account is not yet eligible for payouts"
+       "Insufficient balance"
+       "Idempotency-Key reused with different request"
+
+Safe to repeat: re-sending the SAME Idempotency-Key (double click, refresh,
+network retry) returns the SAME payout and never debits twice. Generate a new
+key for each deliberate new withdrawal.
+
+A4. FRONTEND CHECKLIST
+----------------------
+  1. Wallet page: show balances; show "Withdraw" when connect/status says
+     payoutEligible; otherwise show "Set up payouts" -> connect/onboarding.
+  2. On Withdraw click: generate a UUID, POST /payouts with it as
+     Idempotency-Key. Keep the same key if you need to retry the same click.
+  3. Disable the button while the request is in flight.
+  4. Render result by status (completed / pending / failed).
+  5. History table from GET /payouts. Use minPayoutMinor for the minimum hint
+     (amounts are minor units: 1000 = 10.00).
+  6. After a successful payout, refresh GET /wallet (balance dropped).
+

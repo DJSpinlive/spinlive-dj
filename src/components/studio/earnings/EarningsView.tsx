@@ -1,15 +1,19 @@
 "use client";
 
-import { ArrowDownToLine, X } from "lucide-react";
+import { ArrowDownToLine } from "lucide-react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   MonthlyComparisonChart,
   RevenueTrendChart,
   SourceDonut,
 } from "@/components/studio/charts";
+import {
+  PayoutHistory,
+  WithdrawDialog,
+} from "@/components/studio/earnings/Payouts";
 import TransactionsTable from "@/components/studio/earnings/TransactionsTable";
 import {
   CardTitle,
@@ -17,14 +21,23 @@ import {
   KpiCard,
   SectionCard,
 } from "@/components/studio/ui";
-import { EVENT_TYPES, kpis, transactions } from "@/lib/studio/data";
 import {
+  fillTrend,
+  fmtMinor,
   Granularity,
-  RevenueFilters,
-  revenueSeries,
+  localTimezone,
+  trendFrom,
 } from "@/lib/studio/earnings";
 import { cn } from "@/lib/utils";
-import { useGetUserQuery } from "@/store/api";
+import {
+  useGetConnectStatusQuery,
+  useGetEarningsQuery,
+  useGetEarningsTransactionsQuery,
+  useGetEarningsTrendQuery,
+  useGetPayoutsQuery,
+  useGetWalletQuery,
+} from "@/store/api";
+import { EarningsTrendPoint, TransactionType } from "@/types/payments.types";
 
 const GRANULARITIES: { key: Granularity; label: string }[] = [
   { key: "month", label: "Month" },
@@ -50,18 +63,140 @@ function WithdrawParamListener({ onOpen }: { onOpen: () => void }) {
   return null;
 }
 
+const TZ = localTimezone();
+/** 6 months shown + the same 6 months a year earlier. */
+const COMPARE_MONTHS = 18;
+
+const sumNet = (pts: EarningsTrendPoint[]) =>
+  pts.reduce((s, p) => s + p.netMinor, 0) / 100;
+
 export default function EarningsView() {
+  const router = useRouter();
   const [withdrawOpen, setWithdrawOpen] = useState(false);
-  const [amount, setAmount] = useState(String(kpis.balance));
-  const [confirmed, setConfirmed] = useState(false);
-  const [filters, setFilters] = useState<RevenueFilters>({
-    granularity: "month",
-    source: "all",
-    eventType: "all",
+  const [granularity, setGranularity] = useState<Granularity>("month");
+  const [source, setSource] = useState<TransactionType | "all">("all");
+
+  const { data: earnings, refetch: refetchEarnings } = useGetEarningsQuery();
+  const { data: connect } = useGetConnectStatusQuery();
+  const { data: wallet, refetch: refetchWallet } = useGetWalletQuery();
+  const [pollPayouts, setPollPayouts] = useState(false);
+  // Poll while a payout is "pending" so Processing resolves on its own
+  const { data: payoutList, isLoading: payoutsLoading } = useGetPayoutsQuery(
+    undefined,
+    { pollingInterval: pollPayouts ? 5000 : 0 }
+  );
+  // Memoised so the "from" arg (and so the cache key) is stable across renders.
+  const ranges = useMemo(
+    () => ({
+      trend: trendFrom(granularity),
+      year: trendFrom("month"),
+      compare: trendFrom("month", COMPARE_MONTHS),
+    }),
+    [granularity]
+  );
+  const { data: trendPoints = [], isFetching: trendLoading } =
+    useGetEarningsTrendQuery({
+      groupBy: granularity,
+      type: source === "all" ? undefined : source,
+      from: ranges.trend,
+      timezone: TZ,
+    });
+  const { data: bookingYear = [] } = useGetEarningsTrendQuery({
+    groupBy: "month",
+    type: "booking",
+    from: ranges.year,
+    timezone: TZ,
   });
-  const trend = useMemo(() => revenueSeries(transactions, filters), [filters]);
-  const { data: user } = useGetUserQuery();
-  const kycBlocked = !!user && !user.kyc_verified;
+  const { data: tipYear = [] } = useGetEarningsTrendQuery({
+    groupBy: "month",
+    type: "tip",
+    from: ranges.year,
+    timezone: TZ,
+  });
+  const { data: compareRaw = [] } = useGetEarningsTrendQuery({
+    groupBy: "month",
+    from: ranges.compare,
+    timezone: TZ,
+  });
+  const { data: recent, isFetching: recentLoading } =
+    useGetEarningsTransactionsQuery({ page: 0, size: 8 });
+
+  const trend = useMemo(
+    () => fillTrend(trendPoints, granularity),
+    [trendPoints, granularity]
+  );
+  const sources = useMemo(
+    () => [
+      { name: "Bookings", value: sumNet(bookingYear) },
+      { name: "Tips", value: sumNet(tipYear) },
+    ],
+    [bookingYear, tipYear]
+  );
+  const comparison = useMemo(() => {
+    const series = fillTrend(compareRaw, "month", COMPARE_MONTHS);
+    return series.slice(-6).map((p, i) => ({
+      month: p.label,
+      thisYear: p.revenue,
+      lastYear: series[i].revenue,
+    }));
+  }, [compareRaw]);
+
+  const currency = (
+    connect?.defaultCurrency ??
+    earnings?.defaultCurrency ??
+    "USD"
+  ).toUpperCase();
+  const balances = (wallet?.balances ?? earnings?.walletBalances ?? []).map(
+    (b) => ({ ...b, currency: b.currency.toUpperCase() })
+  );
+  const funded = balances.filter((b) => b.availableBalanceMinor > 0);
+  const balanceMinor =
+    balances.find((b) => b.currency === currency)?.availableBalanceMinor ??
+    earnings?.availableBalanceMinor ??
+    0;
+  const otherBalances = funded.filter((b) => b.currency !== currency);
+  const money = (minor?: number) =>
+    earnings ? fmtMinor(minor ?? 0, currency) : "—";
+  // Withdraw needs finished Stripe Connect onboarding (server re-checks)
+  const payoutEligible = connect?.payoutEligible ?? false;
+  const pendingPayouts = (payoutList?.payouts ?? []).filter(
+    (p) => p.status === "pending"
+  );
+  const hasPending = pendingPayouts.length > 0;
+
+  // ?withdraw=1 from the dashboard: not set up yet → onboarding instead
+  useEffect(() => {
+    if (withdrawOpen && connect && !connect.payoutEligible) {
+      setWithdrawOpen(false);
+      router.push("/studio/settings?section=bank");
+    }
+  }, [withdrawOpen, connect, router]);
+
+  useEffect(() => setPollPayouts(hasPending), [hasPending]);
+
+  // A pending payout settling (esp. failing → refund) moves the balance
+  const hadPending = useRef(false);
+  useEffect(() => {
+    if (hadPending.current && !hasPending) {
+      refetchWallet();
+      refetchEarnings();
+    }
+    hadPending.current = hasPending;
+  }, [hasPending, refetchWallet, refetchEarnings]);
+
+  const balanceSub = (() => {
+    if (connect && !payoutEligible) return "set up payouts to withdraw";
+    if (hasPending) {
+      const minor = pendingPayouts.reduce((t, p) => t + p.amountMinor, 0);
+      return `${fmtMinor(minor, pendingPayouts[0].currency)} processing`;
+    }
+    if (otherBalances.length) {
+      return `+ ${otherBalances
+        .map((b) => fmtMinor(b.availableBalanceMinor, b.currency))
+        .join(", ")}`;
+    }
+    return "available now";
+  })();
 
   return (
     <div>
@@ -78,48 +213,42 @@ export default function EarningsView() {
           </p>
         </div>
         <div className="ml-auto">
-          <GlassButton
-            variant="primary"
-            disabled={kycBlocked}
-            onClick={() => setWithdrawOpen(true)}
-          >
-            <ArrowDownToLine size={15} /> Withdraw Funds
-          </GlassButton>
+          {connect && !payoutEligible ? (
+            <GlassButton
+              variant="primary"
+              onClick={() => router.push("/studio/settings?section=bank")}
+            >
+              <ArrowDownToLine size={15} /> Set up payouts
+            </GlassButton>
+          ) : (
+            <GlassButton
+              variant="primary"
+              disabled={!payoutEligible || funded.length === 0}
+              onClick={() => setWithdrawOpen(true)}
+            >
+              <ArrowDownToLine size={15} /> Withdraw Funds
+            </GlassButton>
+          )}
         </div>
       </div>
 
-      <div className="mb-4 grid grid-cols-5 gap-3.5 max-xl:grid-cols-3 max-md:grid-cols-2">
+      <div className="mb-4 grid grid-cols-4 gap-3.5 max-xl:grid-cols-2">
         <KpiCard
           hero
           label="Total Earnings"
-          value={`$${kpis.totalEarnings.toLocaleString()}`}
-          delta="+12.4%"
-          deltaUp
-          sub="vs last month"
+          value={money(earnings?.totalEarnedMinor)}
+          sub="all time"
         />
+        <KpiCard label="Balance" value={money(balanceMinor)} sub={balanceSub} />
         <KpiCard
-          label="Balance"
-          value={`$${kpis.balance.toLocaleString()}`}
-          sub={kycBlocked ? "complete KYC to withdraw" : "available now"}
-        />
-        <KpiCard
-          label="Pending Payouts"
-          value={`$${kpis.pendingPayout.toLocaleString()}`}
-          sub="arrives Mon, Jul 7"
+          label="Paid Out"
+          value={money(earnings?.totalPaidOutMinor)}
+          sub="all time"
         />
         <KpiCard
           label="Tips"
-          value={`$${kpis.tipsTotal.toLocaleString()}`}
-          delta="+31%"
-          deltaUp
-          sub="this quarter"
-        />
-        <KpiCard
-          label="Booking Revenue"
-          value={`$${kpis.bookingRevenue.toLocaleString()}`}
-          delta="+9%"
-          deltaUp
-          sub="this quarter"
+          value={(earnings?.tipsSucceededCount ?? 0).toLocaleString()}
+          sub="received"
         />
       </div>
 
@@ -133,12 +262,10 @@ export default function EarningsView() {
                   <button
                     key={g.key}
                     type="button"
-                    onClick={() =>
-                      setFilters((f) => ({ ...f, granularity: g.key }))
-                    }
+                    onClick={() => setGranularity(g.key)}
                     className={cn(
                       "rounded-lg px-2.5 py-1 text-xs font-bold",
-                      filters.granularity === g.key
+                      granularity === g.key
                         ? "bg-studio-surface2 text-studio-ink shadow"
                         : "text-studio-ink2 hover:text-studio-ink"
                     )}
@@ -150,48 +277,22 @@ export default function EarningsView() {
               <select
                 aria-label="Revenue source"
                 className={selectCls}
-                value={filters.source}
-                onChange={(e) => {
-                  const source = e.target.value as RevenueFilters["source"];
-                  setFilters((f) => ({
-                    ...f,
-                    source,
-                    eventType:
-                      source === "all" || source === "Booking"
-                        ? f.eventType
-                        : "all",
-                  }));
-                }}
+                value={source}
+                onChange={(e) =>
+                  setSource(e.target.value as TransactionType | "all")
+                }
               >
                 <option value="all">All sources</option>
-                <option value="Booking">Bookings</option>
-                <option value="Tip">Tips</option>
-                <option value="Song request">Song requests</option>
-              </select>
-              <select
-                aria-label="Event type"
-                className={selectCls}
-                value={filters.eventType}
-                disabled={
-                  filters.source !== "all" && filters.source !== "Booking"
-                }
-                onChange={(e) =>
-                  setFilters((f) => ({ ...f, eventType: e.target.value }))
-                }
-              >
-                <option value="all">All event types</option>
-                {EVENT_TYPES.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
+                <option value="booking">Bookings</option>
+                <option value="tip">Tips</option>
               </select>
             </div>
           }
         >
           Revenue Trend{" "}
           <span className="text-[11.5px] font-semibold text-studio-ink3">
-            · {RANGE_LABEL[filters.granularity]}
+            · {RANGE_LABEL[granularity]}
+            {trendLoading ? " · loading…" : ""}
           </span>
         </CardTitle>
         <RevenueTrendChart data={trend} />
@@ -199,12 +300,17 @@ export default function EarningsView() {
 
       <div className="mb-4 grid grid-cols-2 gap-4 max-xl:grid-cols-1">
         <SectionCard>
-          <CardTitle>Earnings by Source</CardTitle>
-          <SourceDonut />
+          <CardTitle>
+            Earnings by Source{" "}
+            <span className="text-[11.5px] font-semibold text-studio-ink3">
+              · last 12 months
+            </span>
+          </CardTitle>
+          <SourceDonut data={sources} />
         </SectionCard>
         <SectionCard>
           <CardTitle>Monthly Comparison</CardTitle>
-          <MonthlyComparisonChart />
+          <MonthlyComparisonChart data={comparison} />
         </SectionCard>
       </div>
 
@@ -221,118 +327,22 @@ export default function EarningsView() {
         >
           Recent Transactions
         </CardTitle>
-        <TransactionsTable rows={transactions.slice(0, 8)} />
+        <TransactionsTable rows={recent?.items ?? []} loading={recentLoading} />
       </SectionCard>
 
-      {/* ---------- Withdraw modal ---------- */}
-      <div
-        className={cn(
-          "fixed inset-0 z-[150] grid place-items-center bg-black/65 backdrop-blur-sm",
-          withdrawOpen ? "" : "hidden"
-        )}
-      >
-        <button
-          type="button"
-          tabIndex={-1}
-          aria-label="Close withdraw dialog"
-          onClick={() => setWithdrawOpen(false)}
-          className="absolute inset-0 cursor-default"
-        />
-        <div
-          role="dialog"
-          aria-label="Withdraw funds"
-          className="relative w-[420px] max-w-[92vw] rounded-2xl border border-studio-line2 bg-studio-surface2 p-5 shadow-2xl"
-        >
-          <div className="flex items-start">
-            <div>
-              <h3 className="text-base font-bold">Withdraw Funds</h3>
-              <p className="mt-0.5 text-[12.5px] text-studio-ink2">
-                Transfers arrive in your bank account in 1–2 business days.
-              </p>
-            </div>
-            <button
-              type="button"
-              aria-label="Close"
-              onClick={() => {
-                setWithdrawOpen(false);
-                setConfirmed(false);
-              }}
-              className="ml-auto grid h-8 w-8 place-items-center rounded-lg text-studio-ink2 hover:bg-white/5"
-            >
-              <X size={16} />
-            </button>
-          </div>
+      <PayoutHistory
+        payouts={payoutList?.payouts ?? []}
+        loading={payoutsLoading}
+      />
 
-          {confirmed ? (
-            <div className="mt-4 rounded-xl border border-studio-good/30 bg-studio-good/10 p-4 text-center">
-              <div className="text-lg font-extrabold text-studio-good">
-                ${Number(amount).toLocaleString()} on the way
-              </div>
-              <p className="mt-1 text-xs text-studio-ink2">
-                Sent to Chase •••• 4821. We&apos;ll notify you when it lands.
-              </p>
-            </div>
-          ) : (
-            <>
-              <div className="mt-4 rounded-xl border border-studio-violet/30 bg-studio-violet/10 p-4 text-center">
-                <div className="text-[10.5px] font-bold uppercase tracking-[0.14em] text-studio-ink3">
-                  Balance
-                </div>
-                <div className="text-[28px] font-extrabold tabular-nums">
-                  ${kpis.balance.toLocaleString()}
-                </div>
-              </div>
-              <label
-                htmlFor="withdraw-amount"
-                className="mt-4 flex flex-col gap-1.5"
-              >
-                <span className="text-xs font-bold text-studio-ink2">
-                  Amount
-                </span>
-                <input
-                  id="withdraw-amount"
-                  type="number"
-                  max={kpis.balance}
-                  min={10}
-                  value={amount}
-                  onChange={(e) => setAmount(e.target.value)}
-                  className="w-full rounded-xl border border-studio-line bg-studio-surface px-3 py-2 text-[13px] tabular-nums focus:border-studio-violet focus:outline-none"
-                />
-              </label>
-              <div className="mt-2 flex justify-between text-[12.5px]">
-                <span className="text-studio-ink2">Destination</span>
-                <span className="font-bold">Chase •••• 4821</span>
-              </div>
-            </>
-          )}
-
-          <div className="mt-4 flex gap-2.5">
-            <GlassButton
-              className="flex-1"
-              onClick={() => {
-                setWithdrawOpen(false);
-                setConfirmed(false);
-              }}
-            >
-              {confirmed ? "Done" : "Cancel"}
-            </GlassButton>
-            {!confirmed ? (
-              <GlassButton
-                variant="primary"
-                className="flex-1"
-                disabled={
-                  !amount ||
-                  Number(amount) <= 0 ||
-                  Number(amount) > kpis.balance
-                }
-                onClick={() => setConfirmed(true)}
-              >
-                Withdraw ${Number(amount || 0).toLocaleString()}
-              </GlassButton>
-            ) : null}
-          </div>
-        </div>
-      </div>
+      <WithdrawDialog
+        open={withdrawOpen && payoutEligible}
+        onClose={() => setWithdrawOpen(false)}
+        balances={funded}
+        defaultCurrency={currency}
+        minPayoutMinor={payoutList?.minPayoutMinor ?? 1000}
+        pending={hasPending}
+      />
     </div>
   );
 }

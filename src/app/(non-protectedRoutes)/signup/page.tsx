@@ -9,9 +9,6 @@ import * as yup from "yup";
 import { FormButton } from "@/components/ui/form-button";
 import { FormInput } from "@/components/ui/form-input";
 import { useRegisterUserMutation } from "@/store/api";
-import { useAppDispatch } from "@/store/hooks";
-import { refreshTokenSuccess } from "@/store/slices/authSlice";
-import { setAuthTokensToCookies } from "@/utilities/clientCookies";
 import { getErrorMessage } from "@/utilities/helpers";
 
 const signupSchema = yup
@@ -28,7 +25,7 @@ const signupSchema = yup
       .required("Email address is required"),
     password: yup
       .string()
-      .min(6, "Password must be at least 6 characters")
+      .min(8, "Password must be at least 8 characters")
       .required("Password is required"),
   })
   .required();
@@ -36,7 +33,6 @@ const signupSchema = yup
 type SignupFormValues = yup.InferType<typeof signupSchema>;
 
 export default function SignupPage() {
-  const dispatch = useAppDispatch();
   const router = useRouter();
   const [isPasswordVisible, setIsPasswordVisible] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -65,14 +61,8 @@ export default function SignupPage() {
         role: "dj",
       }).unwrap();
 
-      setAuthTokensToCookies(response);
-      dispatch(
-        refreshTokenSuccess({
-          token: response.access_token,
-          refreshToken: response.refresh_token,
-        })
-      );
-      router.push("/studio");
+      const email = response.email || values.email;
+      router.push(`/verify-email?email=${encodeURIComponent(email)}`);
     } catch (error: unknown) {
       setSubmitError(
         getErrorMessage(error, {

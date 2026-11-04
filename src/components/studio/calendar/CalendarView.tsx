@@ -159,8 +159,9 @@ export default function CalendarView() {
     try {
       await blockSlot({
         date: blockDate,
-        startTime: blockAllDay ? "00:00:00" : `${blockStart}:00`,
-        endTime: blockAllDay ? "23:59:00" : `${blockEnd}:00`,
+        ...(blockAllDay
+          ? { allDay: true }
+          : { startTime: `${blockStart}:00`, endTime: `${blockEnd}:00` }),
         ...(blockReason.trim() ? { reason: blockReason.trim() } : {}),
       }).unwrap();
       setBlockReason("");

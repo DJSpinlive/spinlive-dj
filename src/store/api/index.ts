@@ -2,10 +2,10 @@
 export { baseSlice } from "./apiSlice";
 export * from "./authApi";
 export * from "./bookingsApi";
+export * from "./paymentsApi";
 export * from "./streamsApi";
 export * from "./userApi";
 // export * from "./flutterwaveApi";
 // export * from "./notificationApi";
-// export * from "./paymentApi";
 // export * from "./products";
 // export * from "./uploadApi";

@@ -12,7 +12,14 @@ import {
   Toggle,
 } from "@/components/studio/ui";
 import { cn } from "@/lib/utils";
-import { useGetUserQuery, useUpdateUserMutation } from "@/store/api";
+import {
+  useGetConnectStatusQuery,
+  useGetUserQuery,
+  useSetProfileVisibilityMutation,
+  useStartConnectOnboardingMutation,
+  useUpdateUserMutation,
+} from "@/store/api";
+import { getErrorMessage } from "@/utilities/helpers";
 
 const SECTIONS = [
   "Account",
@@ -25,6 +32,31 @@ const SECTIONS = [
 ] as const;
 
 type Section = (typeof SECTIONS)[number];
+
+/** `?section=bank` etc. deep-links into a settings tab. */
+const SECTION_PARAM: Record<string, Section> = {
+  account: "Account",
+  password: "Password",
+  notifications: "Notifications",
+  streaming: "Streaming",
+  audio: "Audio",
+  bank: "Bank Account",
+  privacy: "Privacy",
+};
+
+/** Stripe Connect payout countries offered at onboarding, with currency. */
+const PAYOUT_COUNTRIES = [
+  { code: "US", name: "United States", currency: "USD" },
+  { code: "GB", name: "United Kingdom", currency: "GBP" },
+  { code: "CA", name: "Canada", currency: "CAD" },
+  { code: "AU", name: "Australia", currency: "AUD" },
+  { code: "IE", name: "Ireland", currency: "EUR" },
+  { code: "DE", name: "Germany", currency: "EUR" },
+  { code: "FR", name: "France", currency: "EUR" },
+  { code: "NL", name: "Netherlands", currency: "EUR" },
+  { code: "ES", name: "Spain", currency: "EUR" },
+  { code: "IT", name: "Italy", currency: "EUR" },
+] as const;
 
 const inputCls =
   "w-full rounded-xl border border-studio-line bg-studio-surface px-3 py-2 text-[13px] text-studio-ink placeholder:text-studio-ink3 focus:border-studio-violet focus:outline-none";
@@ -56,6 +88,24 @@ export default function SettingsView() {
   const [displayName, setDisplayName] = useState("");
   const [username, setUsername] = useState("");
   const [accountNotice, setAccountNotice] = useState<string | null>(null);
+  const [setVisibility, { isLoading: savingVisibility }] =
+    useSetProfileVisibilityMutation();
+  const [privacyNotice, setPrivacyNotice] = useState<string | null>(null);
+  const accountDisabled = user?.is_public === false;
+
+  const toggleDisabled = async (disable: boolean) => {
+    setPrivacyNotice(null);
+    try {
+      await setVisibility({ is_public: !disable }).unwrap();
+      setPrivacyNotice(
+        disable
+          ? "Account disabled. Existing bookings are kept."
+          : "Account enabled. Fans can find and book you again."
+      );
+    } catch {
+      setPrivacyNotice("Could not update account status.");
+    }
+  };
 
   /* Real capture devices — labels require a granted permission. */
   const [devicePermission, setDevicePermission] = useState<
@@ -77,6 +127,54 @@ export default function SettingsView() {
       setDevicePermission("granted");
     } catch {
       setDevicePermission("denied");
+    }
+  };
+
+  useEffect(() => {
+    const key = new URLSearchParams(window.location.search).get("section");
+    const target = key ? SECTION_PARAM[key.toLowerCase()] : undefined;
+    if (target) setSection(target);
+  }, []);
+
+  const { data: connect, isLoading: connectLoading } = useGetConnectStatusQuery(
+    undefined,
+    { skip: section !== "Bank Account" }
+  );
+  const [startOnboarding, { isLoading: startingOnboarding }] =
+    useStartConnectOnboardingMutation();
+  const [payoutCountry, setPayoutCountry] = useState("US");
+  const [connectError, setConnectError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (connect?.country) setPayoutCountry(connect.country.toUpperCase());
+  }, [connect?.country]);
+
+  const connectPill: { tone: "good" | "warn"; label: string } = (() => {
+    if (connect?.payoutEligible) return { tone: "good", label: "Linked" };
+    if (connect?.detailsSubmitted) {
+      return { tone: "warn", label: "Under review" };
+    }
+    if (connect?.stripeConnectAccountId) {
+      return { tone: "warn", label: "Incomplete" };
+    }
+    return { tone: "warn", label: "Not linked" };
+  })();
+
+  const goToStripe = async () => {
+    setConnectError(null);
+    const country = PAYOUT_COUNTRIES.find((c) => c.code === payoutCountry);
+    try {
+      const res = await startOnboarding({
+        country: payoutCountry,
+        defaultCurrency: connect?.defaultCurrency ?? country?.currency,
+      }).unwrap();
+      if (res.onboardingUrl) window.location.assign(res.onboardingUrl);
+    } catch (err: unknown) {
+      setConnectError(
+        getErrorMessage(err, {
+          fallbackMessage: "Couldn't start payout setup. Please try again.",
+        })
+      );
     }
   };
 
@@ -106,14 +204,7 @@ export default function SettingsView() {
     payouts: true,
     followers: false,
   });
-  const [bank, setBank] = useState({
-    holder: "",
-    bankName: "",
-    accountNumber: "",
-    routingNumber: "",
-  });
   const [privacy, setPrivacy] = useState({
-    profilePublic: true,
     showEarnings: false,
     allowDMs: true,
   });
@@ -523,56 +614,77 @@ export default function SettingsView() {
             <SectionCard>
               <CardTitle
                 action={
-                  bank.accountNumber ? (
-                    <Pill tone="good">Linked</Pill>
-                  ) : (
-                    <Pill tone="warn">Not linked</Pill>
+                  connectLoading ? null : (
+                    <Pill tone={connectPill.tone}>{connectPill.label}</Pill>
                   )
                 }
               >
                 Bank Account
               </CardTitle>
               <p className="mb-3.5 text-[12.5px] text-studio-ink2">
-                Withdrawals are paid out to this account.
+                Withdrawals are paid out through Stripe. Your bank details are
+                entered on Stripe&apos;s secure page — SpinLive never sees them.
               </p>
               <div className="grid grid-cols-2 gap-3.5 max-md:grid-cols-1">
-                {(
-                  [
-                    { key: "holder", label: "Account holder name" },
-                    { key: "bankName", label: "Bank name" },
-                    { key: "accountNumber", label: "Account number" },
-                    { key: "routingNumber", label: "Routing / sort code" },
-                  ] as const
-                ).map((f) => (
-                  <label
-                    key={f.key}
-                    htmlFor={`bank-${f.key}`}
-                    className="flex flex-col gap-1.5"
+                <label
+                  htmlFor="payout-country"
+                  className="flex flex-col gap-1.5"
+                >
+                  <span className="text-xs font-bold text-studio-ink2">
+                    Payout country
+                  </span>
+                  <select
+                    id="payout-country"
+                    className={inputCls}
+                    value={payoutCountry}
+                    // Stripe locks the country once the account exists
+                    disabled={!!connect?.stripeConnectAccountId}
+                    onChange={(e) => setPayoutCountry(e.target.value)}
                   >
-                    <span className="text-xs font-bold text-studio-ink2">
-                      {f.label}
-                    </span>
-                    <input
-                      id={`bank-${f.key}`}
-                      className={cn(
-                        inputCls,
-                        f.key !== "holder" &&
-                          f.key !== "bankName" &&
-                          "tabular-nums"
-                      )}
-                      inputMode={
-                        f.key === "accountNumber" || f.key === "routingNumber"
-                          ? "numeric"
-                          : undefined
-                      }
-                      value={bank[f.key]}
-                      onChange={(e) =>
-                        setBank((b) => ({ ...b, [f.key]: e.target.value }))
-                      }
-                    />
-                  </label>
-                ))}
+                    {PAYOUT_COUNTRIES.map((c) => (
+                      <option key={c.code} value={c.code}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div className="flex flex-col gap-1.5">
+                  <span className="text-xs font-bold text-studio-ink2">
+                    Payout currency
+                  </span>
+                  <div className={cn(inputCls, "tabular-nums")}>
+                    {connect?.defaultCurrency?.toUpperCase() ??
+                      PAYOUT_COUNTRIES.find((c) => c.code === payoutCountry)
+                        ?.currency}
+                  </div>
+                </div>
               </div>
+              {connect?.stripeConnectAccountId ? (
+                <div className="mt-3 grid grid-cols-3 gap-2 text-[12px] max-md:grid-cols-1">
+                  {(
+                    [
+                      ["Details submitted", connect.detailsSubmitted],
+                      ["Charges enabled", connect.chargesEnabled],
+                      ["Payouts enabled", connect.payoutsEnabled],
+                    ] as const
+                  ).map(([label, ok]) => (
+                    <div
+                      key={label}
+                      className="flex items-center justify-between rounded-lg border border-studio-line px-2.5 py-1.5"
+                    >
+                      <span className="text-studio-ink2">{label}</span>
+                      <span
+                        className={cn(
+                          "font-bold",
+                          ok ? "text-studio-good" : "text-studio-warn"
+                        )}
+                      >
+                        {ok ? "Yes" : "No"}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
               <div className="mt-3 space-y-1.5 text-[12.5px]">
                 <div className="flex justify-between border-b border-studio-line py-1.5">
                   <span className="text-studio-ink2">Payout schedule</span>
@@ -585,8 +697,29 @@ export default function SettingsView() {
                   </span>
                 </div>
               </div>
+              {connectError ? (
+                <p
+                  role="alert"
+                  className="mt-3 text-xs font-semibold text-studio-live"
+                >
+                  {connectError}
+                </p>
+              ) : null}
               <div className="mt-4">
-                <GlassButton variant="primary">Save bank account</GlassButton>
+                <GlassButton
+                  variant="primary"
+                  disabled={connectLoading || startingOnboarding}
+                  onClick={goToStripe}
+                >
+                  {(() => {
+                    if (startingOnboarding) return "Opening Stripe…";
+                    if (connect?.payoutEligible) return "Update bank details";
+                    if (connect?.stripeConnectAccountId) {
+                      return "Continue setup on Stripe";
+                    }
+                    return "Set up payouts";
+                  })()}
+                </GlassButton>
               </div>
             </SectionCard>
           ) : null}
@@ -599,13 +732,16 @@ export default function SettingsView() {
                 detail="Hide your profile so fans can't find or book you"
               >
                 <Toggle
-                  checked={!privacy.profilePublic}
-                  onChange={(v) =>
-                    setPrivacy((p) => ({ ...p, profilePublic: !v }))
-                  }
+                  checked={accountDisabled}
+                  onChange={(v) => {
+                    if (!savingVisibility) toggleDisabled(v);
+                  }}
                   label="Disable account"
                 />
               </SettingRow>
+              {privacyNotice ? (
+                <Micro className="mb-2">{privacyNotice}</Micro>
+              ) : null}
               <SettingRow
                 title="Show earnings badges"
                 detail="Display top-tipper leaderboards on streams"

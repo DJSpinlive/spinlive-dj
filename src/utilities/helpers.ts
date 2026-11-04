@@ -15,7 +15,8 @@ const DEFAULT_FALLBACK_MESSAGE = "Something went wrong.";
 
 /**
  * Human-readable message from RTK Query `.unwrap()` errors and similar API errors.
- * Supports `{ message: string }` and FastAPI-style `{ detail: [{ msg: string }] }`.
+ * Supports `{ message }`, `{ detail: string }`, `{ detail: { message } }` and
+ * FastAPI-style `{ detail: [{ msg: string }] }`.
  */
 export function getErrorMessage(
   err: unknown,
@@ -34,17 +35,46 @@ export function getErrorMessage(
     return fallbackMsg;
   }
 
-  const body = data as { message?: string; detail?: { msg?: string }[] };
+  const body = data as {
+    message?: string;
+    detail?: string | { message?: string } | { msg?: string }[];
+  };
   if (typeof body.message === "string" && body.message) {
     return body.message;
   }
 
-  const first = body.detail?.[0];
-  if (first && typeof first.msg === "string") {
-    return first.msg;
+  const { detail } = body;
+  if (typeof detail === "string") {
+    return detail || fallbackMsg;
+  }
+  if (Array.isArray(detail)) {
+    const first = detail[0];
+    if (first && typeof first.msg === "string") {
+      return first.msg;
+    }
+  } else if (detail && typeof detail.message === "string") {
+    return detail.message;
   }
 
   return fallbackMsg;
+}
+
+/**
+ * Machine-readable error code from `{ detail: { code } }` or `{ code }` bodies,
+ * e.g. "invalid_code" / "email_not_verified". Null when absent.
+ */
+export function getErrorCode(err: unknown): string | null {
+  if (!err || typeof err !== "object" || !("data" in err)) return null;
+  const { data } = err as ErrorWithData;
+  if (!data || typeof data !== "object") return null;
+  const body = data as { code?: unknown; detail?: unknown };
+  if (typeof body.code === "string") return body.code;
+  const { detail } = body;
+  if (detail && typeof detail === "object" && !Array.isArray(detail)) {
+    const { code } = detail as { code?: unknown };
+    if (typeof code === "string") return code;
+  }
+  return null;
 }
 
 export const formatPhoneNumber = (prefix: string, number: string): string => {

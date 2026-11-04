@@ -99,7 +99,8 @@ const plainBaseQuery = fetchBaseQuery({
       headers.set("Authorization", `Bearer ${token}`);
     }
 
-    const isMultipart = endpoint === "uploadUserAvatar";
+    const isMultipart =
+      endpoint === "uploadUserAvatar" || endpoint === "uploadStreamThumbnail";
     const hasContentType =
       headers.has("Content-Type") || headers.has("content-type");
     if (!hasContentType && !isMultipart) {
@@ -225,6 +226,9 @@ export const baseSlice = createApi({
     "Bookings",
     "Availability",
     "Streams",
+    "Earnings",
+    "Payouts",
+    "Connect",
   ],
   baseQuery: baseQueryWithReauth,
   endpoints: () => ({}),

@@ -5,6 +5,7 @@ import {
   Check,
   Loader2,
   MapPin,
+  Star,
   StickyNote,
   Users,
   X,
@@ -23,6 +24,7 @@ import { cn } from "@/lib/utils";
 import {
   useCancelBookingMutation,
   useCompleteBookingMutation,
+  useGetBookingReviewQuery,
   useGetBookingsQuery,
   useGetUserQuery,
   useSubmitBookingQuoteMutation,
@@ -121,6 +123,54 @@ function KV({ k, v }: { k: string; v: string }) {
       <span className="text-studio-ink2">{k}</span>
       <span className="font-bold tabular-nums">{v}</span>
     </div>
+  );
+}
+
+/** Fan's rating of a completed booking — fetched only when one could exist. */
+function BookingReviewSection({ bookingId }: { bookingId: string }) {
+  const { data: review, isLoading } = useGetBookingReviewQuery(bookingId);
+
+  return (
+    <section>
+      <Micro className="mb-2">Fan Review</Micro>
+      {(() => {
+        if (isLoading) {
+          return <div className="text-xs text-studio-ink3">Loading…</div>;
+        }
+        if (!review) {
+          return (
+            <div className="rounded-xl border border-studio-line bg-white/[0.03] p-3.5 text-[12.5px] text-studio-ink3">
+              The fan hasn&apos;t reviewed this event yet.
+            </div>
+          );
+        }
+        return (
+          <div className="rounded-xl border border-studio-line bg-white/[0.03] p-3.5">
+            <div className="flex items-center gap-0.5">
+              {[1, 2, 3, 4, 5].map((n) => (
+                <Star
+                  key={n}
+                  size={13}
+                  className={
+                    n <= review.rating
+                      ? "fill-studio-warn text-studio-warn"
+                      : "text-studio-ink3"
+                  }
+                />
+              ))}
+              <span className="ml-auto text-[10.5px] font-semibold text-studio-ink3">
+                {review.reviewerDisplayName || "A fan"}
+              </span>
+            </div>
+            {review.comment ? (
+              <p className="mt-1.5 text-[12.5px] text-studio-ink2">
+                {review.comment}
+              </p>
+            ) : null}
+          </div>
+        );
+      })()}
+    </section>
   );
 }
 
@@ -466,6 +516,10 @@ export default function BookingsView() {
                     {selected.cancellationReason ?? selected.lastStatusNote}
                   </div>
                 </section>
+              ) : null}
+
+              {selected.status === "completed" ? (
+                <BookingReviewSection bookingId={selected.id} />
               ) : null}
 
               {actionError ? (

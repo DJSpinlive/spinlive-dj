@@ -5,6 +5,7 @@ import {
   BookingAvailability,
   BookingHistoryEntry,
   BookingQuoteRequest,
+  BookingReview,
   GetBookingsParams,
   GetBookingsResponse,
 } from "@/types/bookings.types";
@@ -22,6 +23,30 @@ export const bookingsApi = baseSlice.injectEndpoints({
         method: "GET",
         params: removeEmptyParams(params),
       }),
+      providesTags: ["Bookings"],
+    }),
+
+    /** Fan's review of one booking; null when there isn't one (API 404s). */
+    getBookingReview: builder.query<BookingReview | null, string>({
+      async queryFn(bookingId, _api, _extra, baseQuery) {
+        const res = await baseQuery(
+          `${BASE_PATHS.BOOKINGS_SERVICE}/${bookingId}/review`
+        );
+        if (res.error) {
+          return res.error.status === 404
+            ? { data: null }
+            : { error: res.error };
+        }
+        return { data: res.data as BookingReview };
+      },
+      providesTags: (_result, _error, bookingId) => [
+        { type: "Bookings", id: `review-${bookingId}` },
+      ],
+    }),
+
+    /** Every booking review for a DJ, newest first. */
+    getDjBookingReviews: builder.query<BookingReview[], string>({
+      query: (djId) => `${BASE_PATHS.BOOKINGS_SERVICE}/djs/${djId}/reviews`,
       providesTags: ["Bookings"],
     }),
 
@@ -135,6 +160,8 @@ export const bookingsApi = baseSlice.injectEndpoints({
 export const {
   useGetBookingsQuery,
   useGetBookingDetailsQuery,
+  useGetBookingReviewQuery,
+  useGetDjBookingReviewsQuery,
   useGetBookingHistoryQuery,
   useSubmitBookingQuoteMutation,
   useCompleteBookingMutation,

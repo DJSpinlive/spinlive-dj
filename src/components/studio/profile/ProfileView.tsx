@@ -13,6 +13,7 @@ import {
 import { equipment } from "@/lib/studio/data";
 import { cn } from "@/lib/utils";
 import {
+  useGetDjBookingReviewsQuery,
   useGetDjReviewsQuery,
   useGetUserQuery,
   useListGenresQuery,
@@ -38,6 +39,13 @@ export default function ProfileView() {
     { djId: user?.id ?? "" },
     { skip: !user?.id }
   );
+  const { data: eventReviews = [] } = useGetDjBookingReviewsQuery(
+    user?.id ?? "",
+    { skip: !user?.id }
+  );
+  const eventAvg = eventReviews.length
+    ? eventReviews.reduce((t, r) => t + r.rating, 0) / eventReviews.length
+    : null;
 
   const [updateUser, { isLoading: saving }] = useUpdateUserMutation();
   const [updateDjGenres, { isLoading: savingGenres }] =
@@ -377,6 +385,42 @@ export default function ProfileView() {
                   {r.comment || r.content || r.text ? (
                     <p className="mt-1 text-[12.5px] text-studio-ink2">
                       {r.comment ?? r.content ?? r.text}
+                    </p>
+                  ) : null}
+                </div>
+              ))
+            )}
+          </SectionCard>
+
+          <SectionCard>
+            <CardTitle>
+              Event Reviews
+              <span className="text-[11px] font-semibold text-studio-ink3">
+                · {eventReviews.length} total
+                {eventAvg != null ? ` · ${eventAvg.toFixed(1)} avg` : ""}
+              </span>
+            </CardTitle>
+            {eventReviews.length === 0 ? (
+              <div className="py-4 text-center text-xs text-studio-ink3">
+                Fans can rate each event once you mark the booking completed.
+              </div>
+            ) : (
+              eventReviews.slice(0, 5).map((r) => (
+                <div
+                  key={r.id}
+                  className="border-b border-studio-line py-2.5 last:border-b-0"
+                >
+                  <div className="flex items-center gap-1.5 text-[12.5px] font-bold">
+                    <Star size={13} className="text-studio-warn" />
+                    {r.rating} / 5
+                    <span className="ml-auto text-[10.5px] font-semibold text-studio-ink3">
+                      {r.reviewerDisplayName || "A fan"} ·{" "}
+                      {new Date(r.createdAt).toLocaleDateString()}
+                    </span>
+                  </div>
+                  {r.comment ? (
+                    <p className="mt-1 text-[12.5px] text-studio-ink2">
+                      {r.comment}
                     </p>
                   ) : null}
                 </div>

@@ -5,8 +5,11 @@ import {
   RefreshTokenResponse,
   RegisterUserRequest,
   RegisterUserResponse,
+  ResendVerificationRequest,
   VerifyAccountRequest,
   VerifyAccountResponse,
+  VerifyEmailRequest,
+  VerifyEmailResponse,
 } from "@/types/auth.types";
 import { BASE_PATHS } from "@/utilities";
 
@@ -33,8 +36,22 @@ export const authApi = baseSlice.injectEndpoints({
       VerifyAccountResponse,
       VerifyAccountRequest
     >({
-      query: (body: VerifyAccountRequest) => ({
+      query: ({ token }: VerifyAccountRequest) => ({
         url: `${BASE_PATHS.AUTH_SERVICE}/verify`,
+        method: "GET",
+        params: { token },
+      }),
+    }),
+    verifyEmail: builder.mutation<VerifyEmailResponse, VerifyEmailRequest>({
+      query: (body) => ({
+        url: `${BASE_PATHS.AUTH_SERVICE}/verify-email`,
+        method: "POST",
+        body,
+      }),
+    }),
+    resendVerification: builder.mutation<void, ResendVerificationRequest>({
+      query: (body) => ({
+        url: `${BASE_PATHS.AUTH_SERVICE}/resend-verification`,
         method: "POST",
         body,
       }),
@@ -63,5 +80,7 @@ export const {
   useRegisterUserMutation,
   useLoginUserMutation,
   useVerifyAccountMutation,
+  useVerifyEmailMutation,
+  useResendVerificationMutation,
   useLogoutUserMutation,
 } = authApi;

@@ -1,17 +1,66 @@
-import { RevenueSource, Transaction } from "@/lib/studio/data";
+import {
+  EarningsTrendPoint,
+  Transaction,
+  TransactionStatus,
+  TransactionType,
+  TrendGroupBy,
+} from "@/types/payments.types";
 
-export type Granularity = "month" | "week" | "day";
-
-export interface RevenueFilters {
-  granularity: Granularity;
-  source: RevenueSource | "all";
-  eventType: string | "all";
-}
+export type Granularity = TrendGroupBy;
 
 export interface RevenuePoint {
   label: string;
   revenue: number;
 }
+
+export const TYPE_LABEL: Record<TransactionType, string> = {
+  booking: "Booking",
+  tip: "Tip",
+  refund: "Refund",
+};
+
+export const STATUS_LABEL: Record<TransactionStatus, string> = {
+  succeeded: "Completed",
+  processing: "Processing",
+  requires_payment_method: "Pending",
+  failed: "Failed",
+  canceled: "Canceled",
+};
+
+/** Viewer's IANA zone so day/week buckets match their calendar. */
+export function localTimezone(): string | undefined {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Minor units (cents) → "$1,234.50". */
+export function fmtMinor(minor: number, currency = "USD"): string {
+  try {
+    return new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency: currency.toUpperCase(),
+    }).format(minor / 100);
+  } catch {
+    return `$${(minor / 100).toLocaleString()}`;
+  }
+}
+
+/** Signed amount the DJ actually received; refunds count against them. */
+export function txAmountMinor(t: Transaction): number {
+  const v = t.netToDjMinor ?? t.amountMinor;
+  return t.type === "refund" ? -Math.abs(v) : v;
+}
+
+/** YYYY-MM-DD (local) → ISO date-time at local start/end of that day. */
+export function dayBoundIso(date: string, end = false): string | undefined {
+  if (!date) return undefined;
+  return new Date(`${date}T${end ? "23:59:59.999" : "00:00:00"}`).toISOString();
+}
+
+/* ---------- Trend buckets ---------- */
 
 const BUCKETS: Record<Granularity, number> = { month: 12, week: 12, day: 30 };
 
@@ -39,47 +88,43 @@ function labelOf(d: Date, g: Granularity): string {
     : d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
-/** Revenue (not withdrawals, not failed) matching the filters. */
-export function revenueRows(
-  txs: Transaction[],
-  { source, eventType }: Pick<RevenueFilters, "source" | "eventType">
-): Transaction[] {
-  return txs.filter(
-    (t) =>
-      t.type !== "Withdrawal" &&
-      t.status !== "failed" &&
-      (source === "all" || t.type === source) &&
-      (eventType === "all" || t.eventType === eventType)
+/** Bucket starts (oldest first) for the last `count` periods. */
+export function trendKeys(g: Granularity, count = BUCKETS[g]): Date[] {
+  const current = bucketStart(new Date(), g);
+  return Array.from({ length: count }, (_, i) =>
+    stepBack(current, g, count - 1 - i)
   );
 }
 
-export function revenueSeries(
-  txs: Transaction[],
-  filters: RevenueFilters
+/** ISO date-time to request the trend from, covering `trendKeys(g, count)`. */
+export function trendFrom(g: Granularity, count = BUCKETS[g]): string {
+  return trendKeys(g, count)[0].toISOString();
+}
+
+/**
+ * Map API points onto a gap-free series. Points are re-bucketed locally so a
+ * Monday-start backend week still lands on the matching local week.
+ */
+export function fillTrend(
+  points: EarningsTrendPoint[],
+  g: Granularity,
+  count = BUCKETS[g]
 ): RevenuePoint[] {
-  const g = filters.granularity;
-  const current = bucketStart(new Date(), g);
-  const keys = Array.from({ length: BUCKETS[g] }, (_, i) =>
-    stepBack(current, g, BUCKETS[g] - 1 - i)
-  );
+  const keys = trendKeys(g, count);
   const totals = new Map(keys.map((k) => [toIso(k), 0]));
-  revenueRows(txs, filters).forEach((t) => {
-    const key = toIso(bucketStart(new Date(`${t.date}T00:00:00`), g));
-    if (totals.has(key)) totals.set(key, (totals.get(key) ?? 0) + t.amount);
+  points.forEach((p) => {
+    const key = toIso(bucketStart(new Date(`${p.bucketStart}T00:00:00`), g));
+    if (totals.has(key)) {
+      totals.set(key, (totals.get(key) ?? 0) + p.netMinor / 100);
+    }
   });
   return keys.map((k) => ({
     label: labelOf(k, g),
-    revenue: totals.get(toIso(k)) ?? 0,
+    revenue: Math.round((totals.get(toIso(k)) ?? 0) * 100) / 100,
   }));
 }
 
 /* ---------- Export ---------- */
-
-const HEADERS = ["ID", "Date", "Type", "Status", "Amount"] as const;
-
-function rowsOf(txs: Transaction[]) {
-  return txs.map((t) => [t.id, t.date, t.type, t.status, t.amount] as const);
-}
 
 function download(blob: Blob, fileName: string) {
   const url = URL.createObjectURL(blob);
@@ -90,18 +135,15 @@ function download(blob: Blob, fileName: string) {
   URL.revokeObjectURL(url);
 }
 
-function csvCell(v: string | number): string {
-  const s = String(v);
-  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-}
-
-export function exportTransactionsCsv(txs: Transaction[], fileName: string) {
-  const lines = [HEADERS, ...rowsOf(txs)].map((r) => r.map(csvCell).join(","));
+/** Save the backend's CSV export as-is. */
+export function downloadCsv(csv: string, fileName: string) {
   download(
-    new Blob([`${lines.join("\n")}\n`], { type: "text/csv;charset=utf-8" }),
+    new Blob([csv], { type: "text/csv;charset=utf-8" }),
     `${fileName}.csv`
   );
 }
+
+const HEADERS = ["ID", "Date", "Type", "Status", "Amount", "Currency"] as const;
 
 export async function exportTransactionsXlsx(
   txs: Transaction[],
@@ -112,22 +154,24 @@ export async function exportTransactionsXlsx(
   const blob = await writeExcelFile(
     [
       HEADERS.map((h) => ({ value: h, fontWeight: "bold" as const })),
-      ...rowsOf(txs).map(([id, date, type, status, amount]) => [
-        id,
-        date,
-        type,
-        status,
-        { value: amount, type: Number, format: "$#,##0.00" },
+      ...txs.map((t) => [
+        { value: t.id },
+        { value: t.createdAt.slice(0, 10) },
+        { value: TYPE_LABEL[t.type] },
+        { value: STATUS_LABEL[t.status] },
+        { value: txAmountMinor(t) / 100, type: Number, format: "#,##0.00" },
+        { value: t.currency.toUpperCase() },
       ]),
     ],
     {
       sheet: "Transactions",
       columns: [
+        { width: 38 },
+        { width: 12 },
+        { width: 10 },
         { width: 12 },
         { width: 12 },
-        { width: 14 },
-        { width: 11 },
-        { width: 12 },
+        { width: 9 },
       ],
     }
   ).toBlob();

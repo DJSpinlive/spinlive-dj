@@ -5,56 +5,94 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 
 import TransactionsTable from "@/components/studio/earnings/TransactionsTable";
-import { GlassButton, SectionCard } from "@/components/studio/ui";
-import { Transaction, transactions, TransactionType } from "@/lib/studio/data";
+import { GlassButton, Micro, SectionCard } from "@/components/studio/ui";
 import {
-  exportTransactionsCsv,
+  dayBoundIso,
+  downloadCsv,
   exportTransactionsXlsx,
+  STATUS_LABEL,
+  TYPE_LABEL,
 } from "@/lib/studio/earnings";
+import {
+  useExportEarningsCsvMutation,
+  useGetEarningsTransactionsQuery,
+  useLazyGetEarningsTransactionsQuery,
+} from "@/store/api";
+import {
+  TransactionFilters,
+  TransactionStatus,
+  TransactionType,
+} from "@/types/payments.types";
 
-const TYPES: TransactionType[] = [
-  "Booking",
-  "Tip",
-  "Song request",
-  "Withdrawal",
-];
-const STATUSES: Transaction["status"][] = ["completed", "pending", "failed"];
+const TYPES = Object.keys(TYPE_LABEL) as TransactionType[];
+const STATUSES = Object.keys(STATUS_LABEL) as TransactionStatus[];
 const PAGE_SIZE = 25;
+/** Upper bound for a client-built XLSX; CSV is generated server-side. */
+const XLSX_MAX_ROWS = 5000;
 
 const selectCls =
   "rounded-lg border border-studio-line bg-studio-surface px-2.5 py-1.5 text-xs font-semibold text-studio-ink focus:border-studio-violet focus:outline-none";
 
 export default function TransactionsView() {
   const [type, setType] = useState<TransactionType | "all">("all");
-  const [status, setStatus] = useState<Transaction["status"] | "all">("all");
+  const [status, setStatus] = useState<TransactionStatus | "all">("all");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [page, setPage] = useState(0);
   const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
 
-  const rows = useMemo(
-    () =>
-      transactions.filter(
-        (t) =>
-          (type === "all" || t.type === type) &&
-          (status === "all" || t.status === status) &&
-          (!from || t.date >= from) &&
-          (!to || t.date <= to)
-      ),
+  const filters = useMemo<TransactionFilters>(
+    () => ({
+      type: type === "all" ? undefined : type,
+      status: status === "all" ? undefined : status,
+      from: dayBoundIso(from),
+      to: dayBoundIso(to, true),
+    }),
     [type, status, from, to]
   );
-  const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
-  const current = Math.min(page, pages - 1);
+
+  const { data, isFetching, isError } = useGetEarningsTransactionsQuery({
+    ...filters,
+    page,
+    size: PAGE_SIZE,
+  });
+  const [exportCsv, { isLoading: exportingCsv }] =
+    useExportEarningsCsvMutation();
+  const [fetchAll] = useLazyGetEarningsTransactionsQuery();
+
+  const rows = data?.items ?? [];
+  const total = data?.total ?? 0;
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const fileName = `spinlive-transactions-${new Date().toISOString().slice(0, 10)}`;
 
+  const onCsv = async () => {
+    setExportError(null);
+    try {
+      downloadCsv(await exportCsv(filters).unwrap(), fileName);
+    } catch {
+      setExportError("CSV export failed. Please try again.");
+    }
+  };
+
   const onXlsx = async () => {
+    setExportError(null);
     setExporting(true);
     try {
-      await exportTransactionsXlsx(rows, fileName);
+      const all = await fetchAll({
+        ...filters,
+        page: 0,
+        size: XLSX_MAX_ROWS,
+      }).unwrap();
+      await exportTransactionsXlsx(all.items, fileName);
+    } catch {
+      setExportError("XLSX export failed. Please try again.");
     } finally {
       setExporting(false);
     }
   };
+
+  const resetPage = () => setPage(0);
 
   return (
     <div>
@@ -68,19 +106,21 @@ export default function TransactionsView() {
         <div>
           <h1 className="text-[22px] font-bold tracking-tight">Transactions</h1>
           <p className="mt-0.5 text-[13px] text-studio-ink2">
-            Every booking, tip, song request and withdrawal.
+            Every booking, tip and refund.
           </p>
         </div>
         <div className="ml-auto flex gap-2.5">
-          <GlassButton
-            disabled={rows.length === 0}
-            onClick={() => exportTransactionsCsv(rows, fileName)}
-          >
-            <Download size={14} /> Export CSV
+          <GlassButton disabled={total === 0 || exportingCsv} onClick={onCsv}>
+            {exportingCsv ? (
+              <Loader2 size={14} className="animate-spin" />
+            ) : (
+              <Download size={14} />
+            )}
+            Export CSV
           </GlassButton>
           <GlassButton
             variant="primary"
-            disabled={rows.length === 0 || exporting}
+            disabled={total === 0 || exporting}
             onClick={onXlsx}
           >
             {exporting ? (
@@ -101,29 +141,29 @@ export default function TransactionsView() {
             value={type}
             onChange={(e) => {
               setType(e.target.value as TransactionType | "all");
-              setPage(0);
+              resetPage();
             }}
           >
             <option value="all">All types</option>
             {TYPES.map((t) => (
               <option key={t} value={t}>
-                {t}
+                {TYPE_LABEL[t]}
               </option>
             ))}
           </select>
           <select
             aria-label="Status"
-            className={`${selectCls} capitalize`}
+            className={selectCls}
             value={status}
             onChange={(e) => {
-              setStatus(e.target.value as Transaction["status"] | "all");
-              setPage(0);
+              setStatus(e.target.value as TransactionStatus | "all");
+              resetPage();
             }}
           >
             <option value="all">All statuses</option>
             {STATUSES.map((s) => (
               <option key={s} value={s}>
-                {s}
+                {STATUS_LABEL[s]}
               </option>
             ))}
           </select>
@@ -134,7 +174,7 @@ export default function TransactionsView() {
             value={from}
             onChange={(e) => {
               setFrom(e.target.value);
-              setPage(0);
+              resetPage();
             }}
           />
           <span className="text-xs text-studio-ink3">to</span>
@@ -145,32 +185,35 @@ export default function TransactionsView() {
             value={to}
             onChange={(e) => {
               setTo(e.target.value);
-              setPage(0);
+              resetPage();
             }}
           />
           <span className="ml-auto text-xs font-semibold text-studio-ink3">
-            {rows.length.toLocaleString()} transactions
+            {total.toLocaleString()} transactions
           </span>
         </div>
 
-        <TransactionsTable
-          rows={rows.slice(current * PAGE_SIZE, (current + 1) * PAGE_SIZE)}
-        />
+        {isError ? (
+          <Micro className="mb-2">Could not load transactions.</Micro>
+        ) : null}
+        {exportError ? <Micro className="mb-2">{exportError}</Micro> : null}
+
+        <TransactionsTable rows={rows} loading={isFetching} />
 
         {pages > 1 ? (
           <div className="mt-3.5 flex items-center justify-end gap-2.5 text-xs font-semibold text-studio-ink2">
             <GlassButton
               className="!px-3 !py-1.5 text-xs"
-              disabled={current === 0}
-              onClick={() => setPage(current - 1)}
+              disabled={page === 0 || isFetching}
+              onClick={() => setPage(page - 1)}
             >
               Previous
             </GlassButton>
-            Page {current + 1} of {pages}
+            Page {page + 1} of {pages}
             <GlassButton
               className="!px-3 !py-1.5 text-xs"
-              disabled={current >= pages - 1}
-              onClick={() => setPage(current + 1)}
+              disabled={page >= pages - 1 || isFetching}
+              onClick={() => setPage(page + 1)}
             >
               Next
             </GlassButton>

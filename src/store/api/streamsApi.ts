@@ -3,6 +3,7 @@ import {
   StreamCredentials,
   StreamSession,
   StreamState,
+  ThumbnailUploadResponse,
 } from "@/types/streams.types";
 import { BASE_PATHS } from "@/utilities";
 
@@ -19,6 +20,15 @@ export const streamsApi = baseSlice.injectEndpoints({
         body,
       }),
       invalidatesTags: ["Streams"],
+    }),
+
+    /** multipart `file` (jpeg/png/webp, ≤10 MB) → `blob_url` for createStream. */
+    uploadStreamThumbnail: builder.mutation<ThumbnailUploadResponse, FormData>({
+      query: (formData) => ({
+        url: `${BASE_PATHS.STREAMS_SERVICE}/thumbnail-upload`,
+        method: "POST",
+        body: formData,
+      }),
     }),
 
     getStreamState: builder.query<StreamState, string>({
@@ -65,6 +75,7 @@ export const streamsApi = baseSlice.injectEndpoints({
 
 export const {
   useCreateStreamMutation,
+  useUploadStreamThumbnailMutation,
   useGetStreamStateQuery,
   useEndStreamMutation,
   useResumeStreamMutation,

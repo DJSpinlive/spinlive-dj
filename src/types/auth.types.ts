@@ -5,20 +5,32 @@ export interface RegisterUserRequest {
   password: string; // must be at least 8 characters
   display_name: string;
   role?: "end_user" | "dj" | "admin"; // optional, defaults to 'end_user'
+  first_name?: string | null; // max 80
+  last_name?: string | null; // max 80
+  terms_version?: string | null; // max 40
 }
 
+/** Registration no longer logs in — a 6-digit code is emailed instead. */
 export interface RegisterUserResponse {
-  access_token: string;
-  refresh_token: string;
-  token_type: "bearer";
-  expires_in: number;
-  user: {
-    display_name: string;
-    email: string;
-    id: string;
-    kyc_verified: boolean;
-    role: "end_user" | "dj" | "admin";
-  };
+  status: string; // "verification_required"
+  email: string;
+  message: string;
+}
+
+export interface VerifyEmailRequest {
+  email: string;
+  code: string; // exactly 6 digits
+}
+
+/**
+ * Spec leaves the body untyped; when the backend returns a token pair we log
+ * the user straight in, otherwise they're sent to /login.
+ */
+export type VerifyEmailResponse = Partial<LoginUserResponse> &
+  Record<string, unknown>;
+
+export interface ResendVerificationRequest {
+  email: string;
 }
 
 export interface LoginUserRequest {

@@ -44,7 +44,7 @@ export function middleware(request: NextRequest) {
   const protectedRoutes = ["/dashboard", "/profile", "/orders", "/wallet"];
 
   // Define auth routes (redirect away if logged in)
-  const authRoutes = ["/login", "/signup", "/forgot-password"];
+  const authRoutes = ["/login", "/signup", "/verify-email", "/forgot-password"];
 
   // Check if current path is a protected route
   const isProtectedRoute = protectedRoutes.some((route) =>
