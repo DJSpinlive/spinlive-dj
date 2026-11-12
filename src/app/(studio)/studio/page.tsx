@@ -11,14 +11,13 @@ import {
   Wallet,
 } from "lucide-react";
 import Link from "next/link";
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { WeeklyEarningsChart } from "@/components/studio/charts";
 import {
   CardTitle,
   EmptyState,
   KpiCard,
-  Micro,
   Pill,
   SectionCard,
 } from "@/components/studio/ui";
@@ -32,21 +31,24 @@ import {
   useGetBookingsQuery,
   useGetEarningsQuery,
   useGetEarningsTrendQuery,
+  useGetStreamHistoryQuery,
   useGetUserQuery,
 } from "@/store/api";
 import { Booking } from "@/types/bookings.types";
 
-const perf = [
-  { label: "Avg. viewers", pct: 72, value: "861", color: "bg-studio-violet" },
-  { label: "Avg. watch time", pct: 58, value: "24m", color: "bg-studio-blue" },
-  { label: "Requests filled", pct: 86, value: "86%", color: "bg-studio-pink" },
-  {
-    label: "Chat msgs / stream",
-    pct: 64,
-    value: "2.3K",
-    color: "bg-studio-good",
-  },
-];
+/** Time-of-day greeting from the browser's local clock. */
+function greeting(d = new Date()): string {
+  const h = d.getHours();
+  if (h < 12) return "Good morning";
+  if (h < 17) return "Good afternoon";
+  return "Good evening";
+}
+
+function fmtDuration(seconds: number): string {
+  const m = Math.round(seconds / 60);
+  if (m < 60) return `${m}m`;
+  return `${Math.floor(m / 60)}h ${m % 60}m`;
+}
 
 const ACTIVE_STATUSES: Booking["status"][] = [
   "pending_dj_review",
@@ -95,6 +97,33 @@ export default function DashboardPage() {
     timezone: localTimezone(),
   });
   const weekly = useMemo(() => fillTrend(weekPoints, "day", 7), [weekPoints]);
+  const { data: history = [], isLoading: historyLoading } =
+    useGetStreamHistoryQuery({ limit: 50 });
+  const perf = useMemo(() => {
+    const since = Date.now() - 7 * 24 * 60 * 60 * 1000;
+    const recent = history.filter(
+      (h) => new Date(h.started_at).getTime() >= since
+    );
+    if (recent.length === 0) return null;
+    const totalSecs = recent.reduce((t, h) => t + (h.duration_seconds || 0), 0);
+    const avgPeak =
+      recent.reduce((t, h) => t + (h.peak_listeners || 0), 0) / recent.length;
+    return [
+      { label: "Streams", value: String(recent.length) },
+      {
+        label: "Avg. peak listeners",
+        value: Math.round(avgPeak).toLocaleString(),
+      },
+      {
+        label: "Avg. stream length",
+        value: fmtDuration(totalSecs / recent.length),
+      },
+      { label: "Total time live", value: fmtDuration(totalSecs) },
+    ];
+  }, [history]);
+  const [hello, setHello] = useState("Hello");
+  // Client clock only — the server render would use the server's time zone.
+  useEffect(() => setHello(greeting()), []);
 
   const today = isoToday();
   const stats = useMemo(() => {
@@ -129,7 +158,7 @@ export default function DashboardPage() {
       <div className="mb-5 flex flex-wrap items-end gap-4">
         <div>
           <h1 className="text-[22px] font-bold tracking-tight">
-            Good evening, {displayName} 🎧
+            {hello}, {displayName} 🎧
           </h1>
           <p className="mt-0.5 text-[13px] text-studio-ink2">
             {todayLabel} · You have{" "}
@@ -422,25 +451,31 @@ export default function DashboardPage() {
             <CardTitle action={<Pill>Last 7 days</Pill>}>
               Performance Overview
             </CardTitle>
-            {perf.map((p) => (
-              <div key={p.label} className="flex items-center gap-2.5 py-2">
-                <span className="w-[130px] flex-none text-xs font-semibold text-studio-ink2">
-                  {p.label}
-                </span>
-                <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-studio-surface2">
-                  <span
-                    className={`block h-full rounded-full ${p.color}`}
-                    style={{ width: `${p.pct}%` }}
-                  />
-                </span>
-                <span className="w-[52px] text-right text-[12.5px] font-extrabold tabular-nums">
-                  {p.value}
-                </span>
+            {historyLoading ? (
+              <div className="py-6 text-center text-xs text-studio-ink3">
+                Loading stream stats…
               </div>
-            ))}
-            <Micro className="mt-2">
-              Streaming analytics — live data lands with the tips service
-            </Micro>
+            ) : perf ? (
+              perf.map((p) => (
+                <div
+                  key={p.label}
+                  className="flex items-center justify-between border-b border-studio-line py-2 last:border-b-0"
+                >
+                  <span className="text-xs font-semibold text-studio-ink2">
+                    {p.label}
+                  </span>
+                  <span className="text-[12.5px] font-extrabold tabular-nums">
+                    {p.value}
+                  </span>
+                </div>
+              ))
+            ) : (
+              <EmptyState
+                icon={Radio}
+                title="No streams yet"
+                detail="Go live to see your stream stats here."
+              />
+            )}
           </SectionCard>
         </div>
       </div>

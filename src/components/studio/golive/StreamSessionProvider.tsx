@@ -161,7 +161,7 @@ export function StreamSessionProvider({ children }: { children: ReactNode }) {
   const [setLiveStatus] = useSetLiveStatusMutation();
 
   const [creds, setCreds] = useState<StreamCredentials | null>(null);
-  const [title, setTitle] = useState("Friday Deep House Sessions");
+  const [title, setTitle] = useState("");
   const [thumbnailUrl, setThumbnailUrl] = useState<string | null>(null);
   const [live, setLive] = useState(false);
   const [duration, setDuration] = useState(0);

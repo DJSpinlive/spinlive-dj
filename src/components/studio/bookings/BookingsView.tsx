@@ -178,6 +178,10 @@ export default function BookingsView() {
   const [tab, setTab] = useState<TabKey>("upcoming");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  // Decline/cancel asks for a reason inline — window.prompt is blocked in
+  // Electron and some browsers, which made Decline a silent no-op.
+  const [reasonFor, setReasonFor] = useState<"decline" | "cancel" | null>(null);
+  const [reason, setReason] = useState("");
 
   const {
     data: bookings = [],
@@ -215,12 +219,17 @@ export default function BookingsView() {
   const closeDrawer = () => {
     setSelectedId(null);
     setActionError(null);
+    setReasonFor(null);
   };
 
   const rateTotal = (b: Booking): number | null =>
     user?.hourly_rate ? Math.round(user.hourly_rate * durationHours(b)) : null;
 
   const onAccept = async (b: Booking) => {
+    if (!user?.kyc_verified) {
+      setActionError("Complete KYC verification before accepting bookings.");
+      return;
+    }
     const quotedAmount = rateTotal(b);
     if (!quotedAmount) {
       setActionError("Set your hourly rate on your profile first.");
@@ -243,18 +252,29 @@ export default function BookingsView() {
     }
   };
 
+  const openReason = (kind: "decline" | "cancel") => {
+    setActionError(null);
+    setReason("");
+    setReasonFor(kind);
+  };
+
   const onCancel = async (b: Booking) => {
-    // eslint-disable-next-line no-alert
-    const reason = window.prompt(
-      "Why are you cancelling this booking? The fan will see this."
-    );
-    if (reason === null) return;
+    const text = reason.trim();
+    if (!text) {
+      setActionError("Add a reason — the fan will see it.");
+      return;
+    }
     setActionError(null);
     try {
-      await cancelBooking({ id: b.id, reason: reason.trim() }).unwrap();
+      await cancelBooking({ id: b.id, reason: text }).unwrap();
+      setReasonFor(null);
       closeDrawer();
     } catch {
-      setActionError("Could not cancel this booking.");
+      setActionError(
+        reasonFor === "decline"
+          ? "Could not decline this request."
+          : "Could not cancel this booking."
+      );
     }
   };
 
@@ -529,7 +549,63 @@ export default function BookingsView() {
               ) : null}
             </div>
 
-            <div className="flex gap-2.5 border-t border-studio-line p-4">
+            {reasonFor ? (
+              <div className="border-t border-studio-line p-4">
+                <label
+                  htmlFor="booking-reason"
+                  className="flex flex-col gap-1.5"
+                >
+                  <span className="text-xs font-bold text-studio-ink2">
+                    {reasonFor === "decline"
+                      ? "Why are you declining? The fan will see this."
+                      : "Why are you cancelling? The fan will see this."}
+                  </span>
+                  <textarea
+                    id="booking-reason"
+                    rows={3}
+                    maxLength={500}
+                    value={reason}
+                    onChange={(e) => setReason(e.target.value)}
+                    className="w-full resize-none rounded-xl border border-studio-line bg-studio-surface px-3 py-2 text-[13px] text-studio-ink placeholder:text-studio-ink3 focus:border-studio-violet focus:outline-none"
+                    placeholder="e.g. I'm already booked that night"
+                  />
+                </label>
+                <div className="mt-2.5 flex gap-2.5">
+                  <GlassButton
+                    className="flex-1"
+                    disabled={busy}
+                    onClick={() => {
+                      setReasonFor(null);
+                      setActionError(null);
+                    }}
+                  >
+                    Back
+                  </GlassButton>
+                  <GlassButton
+                    variant="danger"
+                    className="flex-1"
+                    disabled={busy || !reason.trim()}
+                    onClick={() => onCancel(selected)}
+                  >
+                    {cancelling ? (
+                      <Loader2 size={14} className="animate-spin" />
+                    ) : (
+                      <X size={14} />
+                    )}{" "}
+                    {reasonFor === "decline"
+                      ? "Decline request"
+                      : "Cancel booking"}
+                  </GlassButton>
+                </div>
+              </div>
+            ) : null}
+
+            <div
+              className={cn(
+                "flex gap-2.5 border-t border-studio-line p-4",
+                reasonFor && "hidden"
+              )}
+            >
               {selected.status === "pending_dj_review" ? (
                 <>
                   <GlassButton
@@ -549,7 +625,7 @@ export default function BookingsView() {
                     variant="danger"
                     className="flex-1"
                     disabled={busy}
-                    onClick={() => onCancel(selected)}
+                    onClick={() => openReason("decline")}
                   >
                     <X size={14} /> Decline
                   </GlassButton>
@@ -573,7 +649,7 @@ export default function BookingsView() {
                     variant="danger"
                     className="flex-1"
                     disabled={busy}
-                    onClick={() => onCancel(selected)}
+                    onClick={() => openReason("cancel")}
                   >
                     Cancel booking
                   </GlassButton>
@@ -583,7 +659,7 @@ export default function BookingsView() {
                   variant="danger"
                   className="flex-1"
                   disabled={busy}
-                  onClick={() => onCancel(selected)}
+                  onClick={() => openReason("cancel")}
                 >
                   Cancel booking
                 </GlassButton>

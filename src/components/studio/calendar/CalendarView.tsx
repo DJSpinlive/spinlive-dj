@@ -8,7 +8,7 @@ import {
   Repeat,
   Trash2,
 } from "lucide-react";
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 
 import {
   CardTitle,
@@ -98,6 +98,40 @@ const DEFAULT_RECURRING: RecurringRow[] = WEEKDAYS.map((day) => ({
   end: "23:59",
 }));
 
+/** Weekday of a saved slot: accepts a name ("monday"/"Mon") or index (0 = Sunday). */
+function slotWeekday(
+  slot: Record<string, unknown>
+): RecurringRow["day"] | null {
+  const raw = slot.day ?? slot.weekday ?? slot.day_of_week ?? slot.dayOfWeek;
+  if (typeof raw === "number" && raw >= 0 && raw <= 6) return WEEKDAYS[raw];
+  if (typeof raw === "string") {
+    const key = raw.trim().toLowerCase();
+    return (
+      WEEKDAYS.find((d) => d === key || d.startsWith(key.slice(0, 3))) ?? null
+    );
+  }
+  return null;
+}
+
+/** Rebuild the weekly editor from the availability saved on the profile. */
+function recurringFrom(slots: unknown): RecurringRow[] {
+  if (!Array.isArray(slots)) return DEFAULT_RECURRING;
+  const rows = DEFAULT_RECURRING.map((r) => ({ ...r }));
+  slots.forEach((raw) => {
+    if (!raw || typeof raw !== "object") return;
+    const slot = raw as Record<string, unknown>;
+    const day = slotWeekday(slot);
+    const start = slot.startTime ?? slot.start_time;
+    const end = slot.endTime ?? slot.end_time;
+    const row = rows.find((r) => r.day === day);
+    if (!row || typeof start !== "string" || typeof end !== "string") return;
+    row.on = true;
+    row.start = start.slice(0, 5);
+    row.end = end.slice(0, 5);
+  });
+  return rows;
+}
+
 export default function CalendarView() {
   const [mode, setMode] = useState<ViewMode>("month");
   const [cursor, setCursor] = useState(() => new Date());
@@ -108,8 +142,22 @@ export default function CalendarView() {
   const [blockAllDay, setBlockAllDay] = useState(false);
   const [blockReason, setBlockReason] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
+  const [timezone, setTimezone] = useState("your local time");
+  useEffect(() => {
+    try {
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      if (tz) setTimezone(tz);
+    } catch {
+      // keep fallback label
+    }
+  }, []);
 
   const { data: user } = useGetUserQuery();
+
+  // Seed the weekly editor from the saved schedule so it survives a refresh.
+  useEffect(() => {
+    if (user?.availability) setRecurring(recurringFrom(user.availability));
+  }, [user?.availability]);
 
   const range = useMemo(() => {
     if (mode === "month") {
@@ -457,7 +505,7 @@ export default function CalendarView() {
           </CardTitle>
           <Micro className="mb-3">
             Fans can&apos;t request bookings inside blocked slots. Click a day
-            on the calendar to prefill the date.
+            on the calendar to prefill the date. Times are in {timezone}.
           </Micro>
           <div className="flex flex-wrap items-end gap-2.5">
             <label
@@ -594,6 +642,7 @@ export default function CalendarView() {
             <Repeat size={14} className="text-studio-violetB" /> Recurring
             Availability
           </CardTitle>
+          <Micro className="mb-2">Times are in {timezone}.</Micro>
           {recurring.map((r, i) => (
             <div
               key={r.day}

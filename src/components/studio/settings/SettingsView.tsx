@@ -11,6 +11,7 @@ import {
   SectionCard,
   Toggle,
 } from "@/components/studio/ui";
+import { useLocalStorage } from "@/hooks/useLocalStorage";
 import { cn } from "@/lib/utils";
 import {
   useGetConnectStatusQuery,
@@ -57,6 +58,43 @@ const PAYOUT_COUNTRIES = [
   { code: "ES", name: "Spain", currency: "EUR" },
   { code: "IT", name: "Italy", currency: "EUR" },
 ] as const;
+
+/** Device-level studio preferences (encoder, audio, alerts). */
+const DEFAULT_PREFS = {
+  notifs: {
+    bookings: true,
+    tips: true,
+    requests: true,
+    reminders: true,
+    payouts: true,
+    followers: false,
+  },
+  privacy: { showEarnings: false, allowDMs: true },
+  streaming: {
+    resolution: "1080p · 60fps",
+    bitrate: "6 Mbps",
+    latency: "Low latency (recommended)",
+    autoArchive: true,
+  },
+  audio: {
+    inputId: "",
+    outputId: "",
+    gain: 72,
+    noiseSuppression: true,
+  },
+};
+
+type Prefs = typeof DEFAULT_PREFS;
+
+const PASSWORD_RULE = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,}$/;
+
+function browserTimezone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  } catch {
+    return "UTC";
+  }
+}
 
 const inputCls =
   "w-full rounded-xl border border-studio-line bg-studio-surface px-3 py-2 text-[13px] text-studio-ink placeholder:text-studio-ink3 focus:border-studio-violet focus:outline-none";
@@ -186,9 +224,13 @@ export default function SettingsView() {
 
   const saveAccount = async () => {
     setAccountNotice(null);
+    if (!displayName.trim()) {
+      setAccountNotice("Display name is required.");
+      return;
+    }
     try {
       await updateUser({
-        display_name: displayName || undefined,
+        display_name: displayName.trim(),
         username: username.replace(/^@/, "") || undefined,
       }).unwrap();
       setAccountNotice("Account saved.");
@@ -196,19 +238,75 @@ export default function SettingsView() {
       setAccountNotice("Could not save — is that username taken?");
     }
   };
-  const [notifs, setNotifs] = useState({
-    bookings: true,
-    tips: true,
-    requests: true,
-    reminders: true,
-    payouts: true,
-    followers: false,
-  });
-  const [privacy, setPrivacy] = useState({
-    showEarnings: false,
-    allowDMs: true,
-  });
-  const [gain, setGain] = useState(72);
+  const [storedPrefs, setStoredPrefs] = useLocalStorage<Prefs>(
+    "spinlive_dj_settings_v1",
+    DEFAULT_PREFS
+  );
+  // Merge so newly added keys get defaults on older saved blobs.
+  const prefs: Prefs = {
+    notifs: { ...DEFAULT_PREFS.notifs, ...storedPrefs?.notifs },
+    privacy: { ...DEFAULT_PREFS.privacy, ...storedPrefs?.privacy },
+    streaming: { ...DEFAULT_PREFS.streaming, ...storedPrefs?.streaming },
+    audio: { ...DEFAULT_PREFS.audio, ...storedPrefs?.audio },
+  };
+  const [prefsSaved, setPrefsSaved] = useState(false);
+  const updatePrefs = <K extends keyof Prefs>(
+    key: K,
+    patch: Partial<Prefs[K]>
+  ) => {
+    setStoredPrefs({ ...prefs, [key]: { ...prefs[key], ...patch } });
+    setPrefsSaved(true);
+  };
+  const { notifs, privacy } = prefs;
+  const { gain } = prefs.audio;
+  const setNotifs = (fn: (_n: Prefs["notifs"]) => Prefs["notifs"]) =>
+    updatePrefs("notifs", fn(notifs));
+  const setPrivacy = (fn: (_p: Prefs["privacy"]) => Prefs["privacy"]) =>
+    updatePrefs("privacy", fn(privacy));
+  const savedNote = prefsSaved ? (
+    <Micro className="mt-3 text-studio-good">Saved</Micro>
+  ) : null;
+
+  useEffect(() => {
+    setPrefsSaved(false);
+  }, [section]);
+
+  /* Password: validated client-side; no change-password API exists yet. */
+  const [pw, setPw] = useState({ current: "", next: "", confirm: "" });
+  const [pwNotice, setPwNotice] = useState<{
+    tone: "bad" | "warn";
+    text: string;
+  } | null>(null);
+  const updatePassword = () => {
+    if (!pw.current || !pw.next || !pw.confirm) {
+      setPwNotice({ tone: "bad", text: "Fill in all three password fields." });
+      return;
+    }
+    if (!PASSWORD_RULE.test(pw.next)) {
+      setPwNotice({
+        tone: "bad",
+        text: "New password needs 8+ characters with upper and lower case, a number and a symbol.",
+      });
+      return;
+    }
+    if (pw.next !== pw.confirm) {
+      setPwNotice({ tone: "bad", text: "New passwords don't match." });
+      return;
+    }
+    if (pw.next === pw.current) {
+      setPwNotice({
+        tone: "bad",
+        text: "New password must differ from the current one.",
+      });
+      return;
+    }
+    setPwNotice({
+      tone: "warn",
+      text: "Password changes aren't available yet. Contact support to reset your password.",
+    });
+  };
+
+  const timezone = browserTimezone();
 
   return (
     <div>
@@ -287,15 +385,13 @@ export default function SettingsView() {
                   <span className="text-xs font-bold text-studio-ink2">
                     Timezone
                   </span>
-                  <select
+                  <input
                     id="set-timezone"
                     className={inputCls}
-                    defaultValue="Pacific Time (PT)"
-                  >
-                    <option>Pacific Time (PT)</option>
-                    <option>Eastern Time (ET)</option>
-                    <option>Central European (CET)</option>
-                  </select>
+                    value={timezone}
+                    readOnly
+                    title="Detected from this device"
+                  />
                 </label>
               </div>
               <div className="mt-4 flex items-center gap-3">
@@ -322,31 +418,69 @@ export default function SettingsView() {
             <SectionCard>
               <CardTitle>Password</CardTitle>
               <div className="flex max-w-sm flex-col gap-3.5">
-                {[
-                  { id: "pw-current", label: "Current password" },
-                  { id: "pw-new", label: "New password" },
-                  { id: "pw-confirm", label: "Confirm new password" },
-                ].map((pw) => (
+                {(
+                  [
+                    {
+                      id: "pw-current",
+                      key: "current",
+                      label: "Current password",
+                    },
+                    { id: "pw-new", key: "next", label: "New password" },
+                    {
+                      id: "pw-confirm",
+                      key: "confirm",
+                      label: "Confirm new password",
+                    },
+                  ] as const
+                ).map((f) => (
                   <label
-                    key={pw.id}
-                    htmlFor={pw.id}
+                    key={f.id}
+                    htmlFor={f.id}
                     className="flex flex-col gap-1.5"
                   >
                     <span className="text-xs font-bold text-studio-ink2">
-                      {pw.label}
+                      {f.label}
                     </span>
                     <input
-                      id={pw.id}
+                      id={f.id}
                       className={inputCls}
                       type="password"
                       placeholder="••••••••"
+                      autoComplete={
+                        f.key === "current"
+                          ? "current-password"
+                          : "new-password"
+                      }
+                      value={pw[f.key]}
+                      onChange={(e) => {
+                        setPwNotice(null);
+                        setPw((p) => ({ ...p, [f.key]: e.target.value }));
+                      }}
                     />
                   </label>
                 ))}
                 <Micro>
-                  Minimum 12 characters with one number and one symbol
+                  Minimum 8 characters with upper and lower case, a number and a
+                  symbol
                 </Micro>
-                <GlassButton variant="primary" className="w-max">
+                {pwNotice ? (
+                  <p
+                    role="alert"
+                    className={cn(
+                      "text-xs font-semibold",
+                      pwNotice.tone === "bad"
+                        ? "text-studio-live"
+                        : "text-studio-warn"
+                    )}
+                  >
+                    {pwNotice.text}
+                  </p>
+                ) : null}
+                <GlassButton
+                  variant="primary"
+                  className="w-max"
+                  onClick={updatePassword}
+                >
                   Update password
                 </GlassButton>
               </div>
@@ -413,6 +547,7 @@ export default function SettingsView() {
                   label="New followers"
                 />
               </SettingRow>
+              {savedNote}
             </SectionCard>
           ) : null}
 
@@ -430,7 +565,10 @@ export default function SettingsView() {
                   <select
                     id="set-resolution"
                     className={inputCls}
-                    defaultValue="1080p · 60fps"
+                    value={prefs.streaming.resolution}
+                    onChange={(e) =>
+                      updatePrefs("streaming", { resolution: e.target.value })
+                    }
                   >
                     <option>1080p · 60fps</option>
                     <option>1080p · 30fps</option>
@@ -447,7 +585,10 @@ export default function SettingsView() {
                   <select
                     id="set-max-bitrate"
                     className={inputCls}
-                    defaultValue="6 Mbps"
+                    value={prefs.streaming.bitrate}
+                    onChange={(e) =>
+                      updatePrefs("streaming", { bitrate: e.target.value })
+                    }
                   >
                     <option>6 Mbps</option>
                     <option>4.5 Mbps</option>
@@ -464,7 +605,10 @@ export default function SettingsView() {
                   <select
                     id="set-latency-mode"
                     className={inputCls}
-                    defaultValue="Low latency (recommended)"
+                    value={prefs.streaming.latency}
+                    onChange={(e) =>
+                      updatePrefs("streaming", { latency: e.target.value })
+                    }
                   >
                     <option>Low latency (recommended)</option>
                     <option>Ultra-low latency</option>
@@ -491,11 +635,12 @@ export default function SettingsView() {
                 detail="Save VODs to your profile for 30 days"
               >
                 <Toggle
-                  checked
-                  onChange={() => undefined}
+                  checked={prefs.streaming.autoArchive}
+                  onChange={(v) => updatePrefs("streaming", { autoArchive: v })}
                   label="Auto-archive streams"
                 />
               </SettingRow>
+              {savedNote}
             </SectionCard>
           ) : null}
 
@@ -538,6 +683,10 @@ export default function SettingsView() {
                     id="set-input-device"
                     className={inputCls}
                     disabled={devicePermission !== "granted"}
+                    value={prefs.audio.inputId || undefined}
+                    onChange={(e) =>
+                      updatePrefs("audio", { inputId: e.target.value })
+                    }
                   >
                     {inputDevices.length === 0 ? (
                       <option>
@@ -565,6 +714,10 @@ export default function SettingsView() {
                     id="set-output-device"
                     className={inputCls}
                     disabled={devicePermission !== "granted"}
+                    value={prefs.audio.outputId || undefined}
+                    onChange={(e) =>
+                      updatePrefs("audio", { outputId: e.target.value })
+                    }
                   >
                     {outputDevices.length === 0 ? (
                       <option>
@@ -592,7 +745,9 @@ export default function SettingsView() {
                   min={0}
                   max={100}
                   value={gain}
-                  onChange={(e) => setGain(Number(e.target.value))}
+                  onChange={(e) =>
+                    updatePrefs("audio", { gain: Number(e.target.value) })
+                  }
                   className="w-full accent-studio-violet"
                   aria-label="Input gain"
                 />
@@ -602,11 +757,14 @@ export default function SettingsView() {
                 detail="Filters crowd noise from your mic channel"
               >
                 <Toggle
-                  checked
-                  onChange={() => undefined}
+                  checked={prefs.audio.noiseSuppression}
+                  onChange={(v) =>
+                    updatePrefs("audio", { noiseSuppression: v })
+                  }
                   label="Noise suppression"
                 />
               </SettingRow>
+              {savedNote}
             </SectionCard>
           ) : null}
 
@@ -764,6 +922,7 @@ export default function SettingsView() {
                   label="Direct messages"
                 />
               </SettingRow>
+              {savedNote}
               <div className="mt-4 rounded-xl border border-studio-live/30 bg-studio-live/[0.07] p-3.5">
                 <div className="text-[13px] font-bold text-[#FDA4AF]">
                   Danger zone
@@ -774,8 +933,17 @@ export default function SettingsView() {
                 <GlassButton
                   variant="danger"
                   className="mt-2.5 !px-3 !py-1.5 text-xs"
+                  disabled={savingVisibility || accountDisabled}
+                  onClick={() => {
+                    // eslint-disable-next-line no-alert
+                    if (window.confirm("Deactivate your account?")) {
+                      toggleDisabled(true);
+                    }
+                  }}
                 >
-                  Deactivate account
+                  {accountDisabled
+                    ? "Account deactivated"
+                    : "Deactivate account"}
                 </GlassButton>
               </div>
             </SectionCard>

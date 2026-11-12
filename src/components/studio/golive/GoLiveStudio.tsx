@@ -481,10 +481,16 @@ export default function GoLiveStudio() {
   // Browser publish path: bitrate/health come from WebRTC sender stats —
   // the server's values only track the RTMP ingress (OBS path).
   const browserPublishing = broadcast === "publishing";
+  // The server reports "live" as soon as the stream exists; only trust it
+  // once the ingest is actually receiving data.
+  const ingestKbps = Number(streamState?.bitrate_kbps ?? 0);
   const health = browserPublishing
     ? (publishQuality ?? "publishing")
-    : (streamState?.health_status ??
-      (live ? "waiting for encoder" : "standby"));
+    : !live
+      ? "standby"
+      : ingestKbps > 0
+        ? (streamState?.health_status ?? "live")
+        : "waiting for encoder";
   const bitrate =
     browserPublishing && localKbps != null
       ? `${localKbps} kbps`
@@ -779,6 +785,9 @@ export default function GoLiveStudio() {
                 className={inputCls}
                 value={title}
                 maxLength={200}
+                required
+                placeholder="e.g. Deep House Sessions"
+                aria-invalid={!title.trim()}
                 onChange={(e) => setTitle(e.target.value)}
               />
             </Field>

@@ -26,6 +26,10 @@ import { resolveRemoteAssetUrl } from "@/utilities/remote-avatar-url";
 const inputCls =
   "w-full rounded-xl border border-studio-line bg-studio-surface px-3 py-2 text-[13px] text-studio-ink placeholder:text-studio-ink3 focus:border-studio-violet focus:outline-none";
 
+const MIN_RATE = 1;
+const MAX_RATE = 10000;
+const MAX_DISPLAY_NAME = 60;
+
 function initialsOf(name?: string | null): string {
   if (!name) return "DJ";
   const parts = name.trim().split(/\s+/).slice(0, 2);
@@ -79,15 +83,43 @@ export default function ProfileView() {
     );
   };
 
+  const [fieldErrors, setFieldErrors] = useState<{
+    displayName?: string;
+    hourlyRate?: string;
+  }>({});
+
+  const validate = () => {
+    const errs: typeof fieldErrors = {};
+    if (!displayName.trim()) errs.displayName = "Display name is required.";
+    else if (displayName.trim().length > MAX_DISPLAY_NAME) {
+      errs.displayName = `Display name must be ${MAX_DISPLAY_NAME} characters or fewer.`;
+    }
+    if (hourlyRate.trim() !== "") {
+      const rate = Number(hourlyRate);
+      if (!Number.isFinite(rate) || rate < MIN_RATE || rate > MAX_RATE) {
+        errs.hourlyRate = `Enter a rate between $${MIN_RATE} and $${MAX_RATE.toLocaleString()}.`;
+      } else if (!/^\d+(\.\d{1,2})?$/.test(hourlyRate.trim())) {
+        errs.hourlyRate = "Use up to 2 decimal places.";
+      }
+    }
+    setFieldErrors(errs);
+    return Object.keys(errs).length === 0;
+  };
+
   const onSave = async () => {
     setError(null);
+    setSaved(false);
+    if (!validate()) {
+      setError("Fix the highlighted fields.");
+      return;
+    }
     try {
       await Promise.all([
         updateUser({
-          display_name: displayName || undefined,
+          display_name: displayName.trim(),
           bio,
           location: location || undefined,
-          hourly_rate: hourlyRate ? Number(hourlyRate) : undefined,
+          hourly_rate: hourlyRate.trim() ? Number(hourlyRate) : undefined,
         }).unwrap(),
         updateDjGenres({ genre_slugs: selectedGenres }).unwrap(),
       ]);
@@ -250,7 +282,14 @@ export default function ProfileView() {
               onChange={(e) => setDisplayName(e.target.value)}
               placeholder="DJ Nova"
               aria-label="Display name"
+              aria-invalid={!!fieldErrors.displayName}
+              maxLength={MAX_DISPLAY_NAME}
             />
+            {fieldErrors.displayName ? (
+              <p className="mt-1.5 text-xs font-semibold text-studio-live">
+                {fieldErrors.displayName}
+              </p>
+            ) : null}
           </SectionCard>
 
           <SectionCard>
@@ -312,14 +351,22 @@ export default function ProfileView() {
                 </span>
                 <input
                   type="number"
-                  min={0}
+                  min={MIN_RATE}
+                  max={MAX_RATE}
+                  step="0.01"
                   value={hourlyRate}
                   onChange={(e) => setHourlyRate(e.target.value)}
                   className={`${inputCls} !w-28 tabular-nums`}
                   aria-label="Hourly rate"
+                  aria-invalid={!!fieldErrors.hourlyRate}
                 />
                 <span className="text-[12.5px] text-studio-ink2">/ hour</span>
               </div>
+              {fieldErrors.hourlyRate ? (
+                <p className="mt-1.5 text-xs font-semibold text-studio-live">
+                  {fieldErrors.hourlyRate}
+                </p>
+              ) : null}
               <Micro className="mt-2.5">
                 Shown on your public profile as a starting rate
               </Micro>

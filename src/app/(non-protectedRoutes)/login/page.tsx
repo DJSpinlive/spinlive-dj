@@ -1,6 +1,7 @@
 "use client";
 
 import { yupResolver } from "@hookform/resolvers/yup";
+import { Eye, EyeOff } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { SubmitHandler, useForm } from "react-hook-form";
@@ -19,11 +20,13 @@ const loginSchema = yup
     email: yup
       .string()
       .trim()
+      .max(254, "Enter a valid email address")
       .email("Enter a valid email address")
+      .matches(/^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/, "Enter a valid email address")
       .required("Email address is required"),
     password: yup
       .string()
-      .min(6, "Password must be at least 6 characters")
+      .min(8, "Password must be at least 8 characters")
       .required("Password is required"),
   })
   .required();
@@ -36,6 +39,7 @@ export default function LoginPage() {
   const [isPasswordVisible, setIsPasswordVisible] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [verifiedNotice, setVerifiedNotice] = useState(false);
+  const [resetNotice, setResetNotice] = useState(false);
   const [loginUser] = useLoginUserMutation();
   const {
     register,
@@ -169,7 +173,11 @@ export default function LoginPage() {
                       isPasswordVisible ? "Hide password" : "Show password"
                     }
                   >
-                    {isPasswordVisible ? "🙈" : "👁"}
+                    {isPasswordVisible ? (
+                      <EyeOff size={18} aria-hidden />
+                    ) : (
+                      <Eye size={18} aria-hidden />
+                    )}
                   </button>
                 }
                 {...register("password")}
@@ -178,11 +186,22 @@ export default function LoginPage() {
               <div className="flex justify-end">
                 <button
                   type="button"
+                  onClick={() => setResetNotice(true)}
+                  aria-expanded={resetNotice}
                   className="text-sm font-medium text-[#7b63f8] transition hover:text-[#9d8dff]"
                 >
                   Forgot Password?
                 </button>
               </div>
+              {resetNotice ? (
+                <p
+                  role="status"
+                  className="rounded-lg border border-[#6f57f3]/40 bg-[#6f57f3]/10 px-3 py-2 text-sm text-[#d5cbff]"
+                >
+                  Self-service password reset is coming soon. Contact SpinLive
+                  support from your registered email to reset your password.
+                </p>
+              ) : null}
 
               <FormButton
                 type="submit"
@@ -198,18 +217,20 @@ export default function LoginPage() {
             </div>
 
             <div className="space-y-3">
-              <button
-                type="button"
-                className="h-12 w-full rounded-xl border border-[#142544] bg-[#051122] text-base text-[#dce4f5] transition hover:border-[#2e4d88]"
-              >
-                Continue with Google
-              </button>
-              <button
-                type="button"
-                className="h-12 w-full rounded-xl border border-[#142544] bg-[#051122] text-base text-[#dce4f5] transition hover:border-[#2e4d88]"
-              >
-                Continue with Apple
-              </button>
+              {["Google", "Apple"].map((provider) => (
+                <button
+                  key={provider}
+                  type="button"
+                  disabled
+                  aria-disabled
+                  className="flex h-12 w-full cursor-not-allowed items-center justify-center gap-2 rounded-xl border border-[#142544] bg-[#051122] text-base text-[#dce4f5] opacity-60"
+                >
+                  Continue with {provider}
+                  <span className="rounded-full border border-[#334060] px-2 py-0.5 text-[11px] font-medium text-[#9aa5bc]">
+                    Coming soon
+                  </span>
+                </button>
+              ))}
             </div>
 
             <p className="mt-7 text-center text-sm text-[#8b95ad]">

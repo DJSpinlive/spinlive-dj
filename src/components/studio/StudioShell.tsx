@@ -21,14 +21,25 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { ReactNode, useCallback, useRef, useState } from "react";
+import {
+  ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import useClickOutside from "@/hooks/useClickOutside";
-import { notifications as seedNotifications } from "@/lib/studio/data";
 import { cn } from "@/lib/utils";
-import { useGetUserQuery, useLogoutUserMutation } from "@/store/api";
+import {
+  useGetBookingsQuery,
+  useGetUserQuery,
+  useLogoutUserMutation,
+} from "@/store/api";
 import { useAppDispatch } from "@/store/hooks";
 import { logout } from "@/store/slices/authSlice";
+import { Booking } from "@/types/bookings.types";
 import {
   clearAllAuthCookies,
   getRefreshTokenFromCookie,
@@ -63,6 +74,82 @@ const NOTIF_ICONS = {
   follower: { icon: Heart, cls: "bg-studio-pink/15 text-studio-pink" },
 } as const;
 
+type NotifKind = keyof typeof NOTIF_ICONS;
+
+interface StudioNotif {
+  id: string;
+  kind: NotifKind;
+  title: string;
+  detail: string;
+  at: string;
+}
+
+const READ_KEY = "spinlive_dj_notif_read_v1";
+
+function fmtEventDate(iso: string): string {
+  return new Date(`${iso}T00:00:00`).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+  });
+}
+
+function timeAgo(iso: string): string {
+  const ms = Date.now() - new Date(iso).getTime();
+  if (!Number.isFinite(ms)) return "";
+  const m = Math.floor(ms / 60000);
+  if (m < 1) return "just now";
+  if (m < 60) return `${m}m ago`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h ago`;
+  const d = Math.floor(h / 24);
+  return `${d}d ago`;
+}
+
+/** Notifications derived from the DJ's real bookings (no seeded data). */
+function notifsFromBookings(bookings: Booking[]): StudioNotif[] {
+  const out: StudioNotif[] = [];
+  bookings.forEach((b) => {
+    const what = `${b.endUserDisplayName} · ${b.eventType} on ${fmtEventDate(b.eventDate)}`;
+    switch (b.status) {
+      case "pending_dj_review":
+        out.push({
+          id: `${b.id}:new`,
+          kind: "booking",
+          title: "New booking request",
+          detail: what,
+          at: b.createdAt,
+        });
+        break;
+      case "confirmed":
+        out.push({
+          id: `${b.id}:confirmed`,
+          kind: "booking",
+          title: "Booking confirmed",
+          detail: what,
+          at: b.updatedAt,
+        });
+        break;
+      case "cancelled_by_user":
+      case "declined_by_end_user":
+      case "cancelled_by_admin":
+        out.push({
+          id: `${b.id}:${b.status}`,
+          kind: "reminder",
+          title:
+            b.status === "cancelled_by_admin"
+              ? "Booking cancelled by SpinLive"
+              : "Booking cancelled by the fan",
+          detail: what,
+          at: b.updatedAt,
+        });
+        break;
+      default:
+        break;
+    }
+  });
+  return out.sort((a, c) => c.at.localeCompare(a.at)).slice(0, 30);
+}
+
 function Pill({ children }: { children: ReactNode }) {
   return (
     <span className="rounded-full bg-studio-violet/15 px-2.5 py-0.5 text-[11px] font-bold text-studio-violetB">
@@ -80,10 +167,39 @@ export default function StudioShell({ children }: { children: ReactNode }) {
   const menuRef = useRef<HTMLDivElement>(null);
   const closeMenu = useCallback(() => setMenuOpen(false), []);
   useClickOutside(menuRef, closeMenu);
-  const [notifs, setNotifs] = useState(seedNotifications);
-  const unread = notifs.filter((n) => n.unread).length;
-
   const { data: user } = useGetUserQuery();
+  const { data: bookings = [] } = useGetBookingsQuery(
+    {},
+    { pollingInterval: 60_000 }
+  );
+  const [readIds, setReadIds] = useState<string[]>([]);
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(READ_KEY);
+      if (raw) setReadIds(JSON.parse(raw) as string[]);
+    } catch {
+      // Storage unavailable — everything just shows as unread.
+    }
+  }, []);
+  const notifs = useMemo(
+    () =>
+      notifsFromBookings(bookings).map((n) => ({
+        ...n,
+        unread: !readIds.includes(n.id),
+      })),
+    [bookings, readIds]
+  );
+  const unread = notifs.filter((n) => n.unread).length;
+  const markAllRead = () => {
+    const ids = Array.from(new Set([...readIds, ...notifs.map((n) => n.id)]));
+    setReadIds(ids);
+    try {
+      window.localStorage.setItem(READ_KEY, JSON.stringify(ids.slice(-500)));
+    } catch {
+      // ignore
+    }
+  };
+
   const [logoutUser, { isLoading: loggingOut }] = useLogoutUserMutation();
 
   const handleLogout = async () => {
@@ -294,9 +410,8 @@ export default function StudioShell({ children }: { children: ReactNode }) {
           <button
             type="button"
             className="ml-auto text-xs font-semibold text-studio-link hover:text-studio-linkHover hover:underline"
-            onClick={() =>
-              setNotifs((ns) => ns.map((n) => ({ ...n, unread: false })))
-            }
+            onClick={markAllRead}
+            disabled={unread === 0}
           >
             Mark all read
           </button>
@@ -310,13 +425,26 @@ export default function StudioShell({ children }: { children: ReactNode }) {
           </button>
         </div>
         <div className="studio-scroll flex-1 space-y-1 overflow-y-auto p-3">
+          {notifs.length === 0 ? (
+            <div className="flex flex-col items-center gap-2 px-6 py-16 text-center">
+              <span className="grid h-10 w-10 place-items-center rounded-xl bg-studio-violet/15 text-studio-violetB">
+                <Bell size={18} />
+              </span>
+              <b className="text-[13px]">You&apos;re all caught up</b>
+              <span className="text-xs text-studio-ink3">
+                Booking requests and updates will show up here.
+              </span>
+            </div>
+          ) : null}
           {notifs.map((n) => {
             const { icon: Icon, cls } = NOTIF_ICONS[n.kind];
             return (
-              <div
+              <Link
+                href="/studio/bookings"
+                onClick={() => setNotifOpen(false)}
                 key={n.id}
                 className={cn(
-                  "flex gap-3 rounded-xl p-3",
+                  "flex gap-3 rounded-xl p-3 hover:bg-white/5",
                   n.unread && "bg-studio-violet/10"
                 )}
               >
@@ -332,13 +460,13 @@ export default function StudioShell({ children }: { children: ReactNode }) {
                   <b className="font-bold">{n.title}</b>
                   <div className="text-studio-ink2">{n.detail}</div>
                   <div className="mt-0.5 text-[10.5px] text-studio-ink3">
-                    {n.time}
+                    {timeAgo(n.at)}
                   </div>
                 </div>
                 {n.unread ? (
                   <span className="mt-1.5 h-2 w-2 flex-none rounded-full bg-studio-violetB" />
                 ) : null}
-              </div>
+              </Link>
             );
           })}
         </div>

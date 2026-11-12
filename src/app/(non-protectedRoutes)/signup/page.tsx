@@ -1,6 +1,7 @@
 "use client";
 
 import { yupResolver } from "@hookform/resolvers/yup";
+import { Eye, EyeOff } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { SubmitHandler, useForm } from "react-hook-form";
@@ -21,11 +22,17 @@ const signupSchema = yup
     email: yup
       .string()
       .trim()
+      .max(254, "Enter a valid email address")
       .email("Enter a valid email address")
+      .matches(/^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/, "Enter a valid email address")
       .required("Email address is required"),
     password: yup
       .string()
       .min(8, "Password must be at least 8 characters")
+      .matches(
+        /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).+$/,
+        "Use upper and lower case letters, a number and a symbol"
+      )
       .required("Password is required"),
   })
   .required();
@@ -167,7 +174,11 @@ export default function SignupPage() {
                       isPasswordVisible ? "Hide password" : "Show password"
                     }
                   >
-                    {isPasswordVisible ? "🙈" : "👁"}
+                    {isPasswordVisible ? (
+                      <EyeOff size={18} aria-hidden />
+                    ) : (
+                      <Eye size={18} aria-hidden />
+                    )}
                   </button>
                 }
                 {...register("password")}
