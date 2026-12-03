@@ -47,7 +47,7 @@ const toHeaders = (headersInit?: FetchArgs["headers"]): Headers => {
 
   Object.entries(headersInit).forEach(([key, value]) => {
     if (value !== undefined) {
-      headers.set(key, value);
+      headers.set(key, String(value));
     }
   });
 
