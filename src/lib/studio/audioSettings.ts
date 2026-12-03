@@ -1,0 +1,168 @@
+/**
+ * How the DJ's audio is captured, processed and published.
+ *
+ * Browsers capture microphones for voice calls by default: echo cancellation,
+ * noise suppression and auto gain are on, and LiveKit publishes mono at
+ * 48 kbps with DTX (near-silence during quiet parts). That is fine for talking
+ * but it gates, squashes and thins out a DJ set. "Music" mode turns all of
+ * that off, captures 48 kHz stereo, publishes 128 kbps stereo Opus, and runs
+ * a compressor + limiter so the stream is as loud and even as TikTok/IG Live.
+ */
+import { AudioPresets, TrackPublishOptions } from "livekit-client";
+
+export type AudioMode = "music" | "voice";
+
+export interface AudioPrefs {
+  /** "music" for DJ sets (default), "voice" for talking into a laptop mic. */
+  mode: AudioMode;
+  /** 0-100, 50 = unchanged level. Maps to -12 dB … +12 dB. */
+  gain: number;
+  /** Compressor + limiter before publishing (music mode only). */
+  loudness: boolean;
+}
+
+export const DEFAULT_AUDIO_PREFS: AudioPrefs = {
+  mode: "music",
+  gain: 50,
+  loudness: true,
+};
+
+/** Same localStorage key the Settings screen writes to. */
+export const SETTINGS_STORAGE_KEY = "spinlive_dj_settings_v1";
+
+export function readAudioPrefs(): AudioPrefs {
+  if (typeof window === "undefined") return DEFAULT_AUDIO_PREFS;
+  try {
+    const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
+    const stored = raw
+      ? (JSON.parse(raw) as { audio?: Partial<AudioPrefs> }).audio
+      : undefined;
+    const mode: AudioMode = stored?.mode === "voice" ? "voice" : "music";
+    const gain = Number.isFinite(stored?.gain)
+      ? Math.min(100, Math.max(0, Number(stored?.gain)))
+      : DEFAULT_AUDIO_PREFS.gain;
+    const loudness =
+      typeof stored?.loudness === "boolean"
+        ? stored.loudness
+        : DEFAULT_AUDIO_PREFS.loudness;
+    return { mode, gain, loudness };
+  } catch {
+    return DEFAULT_AUDIO_PREFS;
+  }
+}
+
+/** getUserMedia audio constraints for the chosen mode and device. */
+export function audioConstraints(
+  prefs: AudioPrefs,
+  deviceId?: string
+): MediaTrackConstraints {
+  const device = deviceId ? { deviceId: { exact: deviceId } } : {};
+  if (prefs.mode === "voice") {
+    return {
+      ...device,
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true,
+    };
+  }
+  return {
+    ...device,
+    echoCancellation: false,
+    noiseSuppression: false,
+    autoGainControl: false,
+    channelCount: { ideal: 2 },
+    sampleRate: { ideal: 48000 },
+    sampleSize: { ideal: 16 },
+  };
+}
+
+/** LiveKit publish options for the DJ's audio track. */
+export function audioPublishOptions(prefs: AudioPrefs): TrackPublishOptions {
+  if (prefs.mode === "voice") {
+    return { audioPreset: AudioPresets.speech, dtx: true, red: true };
+  }
+  return {
+    audioPreset: AudioPresets.musicHighQualityStereo, // 128 kbps
+    forceStereo: true,
+    // DTX drops near-silent frames — audible as pumping on quiet intros.
+    dtx: false,
+    // RED duplicates audio for packet loss; at 128 kbps it would roughly
+    // double the uplink, so leave it off for music.
+    red: false,
+  };
+}
+
+export interface ProcessedAudio {
+  track: MediaStreamTrack;
+  dispose: () => void;
+}
+
+/**
+ * Gain → (compressor → makeup → limiter) running in Web Audio.
+ * Returns a new track to publish; the raw capture track keeps driving it, so
+ * muting the raw track (track.enabled = false) still mutes the stream.
+ * Returns null when Web Audio is unavailable — publish the raw track then.
+ */
+export function processAudio(
+  raw: MediaStreamTrack,
+  prefs: AudioPrefs
+): ProcessedAudio | null {
+  const AudioCtx =
+    typeof window === "undefined"
+      ? undefined
+      : (window.AudioContext ??
+        (window as unknown as { webkitAudioContext?: typeof AudioContext })
+          .webkitAudioContext);
+  if (!AudioCtx) return null;
+
+  const stereo = prefs.mode === "music";
+  const ctx = new AudioCtx({ sampleRate: 48000, latencyHint: "interactive" });
+  const source = ctx.createMediaStreamSource(new MediaStream([raw]));
+  const out = ctx.createMediaStreamDestination();
+  out.channelCount = stereo ? 2 : 1;
+  out.channelCountMode = "explicit";
+
+  const input = ctx.createGain();
+  input.gain.value = 10 ** ((((prefs.gain - 50) / 50) * 12) / 20);
+  source.connect(input);
+
+  let last: AudioNode = input;
+  if (stereo && prefs.loudness) {
+    // Gentle bus compression to even out the mix…
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -24;
+    comp.knee.value = 12;
+    comp.ratio.value = 3;
+    comp.attack.value = 0.01;
+    comp.release.value = 0.25;
+    // …make it louder…
+    const makeup = ctx.createGain();
+    makeup.gain.value = 10 ** (6 / 20);
+    // …and stop peaks from clipping.
+    const limiter = ctx.createDynamicsCompressor();
+    limiter.threshold.value = -2;
+    limiter.knee.value = 0;
+    limiter.ratio.value = 20;
+    limiter.attack.value = 0.002;
+    limiter.release.value = 0.1;
+    last.connect(comp);
+    comp.connect(makeup);
+    makeup.connect(limiter);
+    last = limiter;
+  }
+  last.connect(out);
+
+  // Created inside a user gesture (Go Live / device switch), but resume in
+  // case the browser started it suspended.
+  ctx.resume().catch(() => undefined);
+
+  const [track] = out.stream.getAudioTracks();
+  return {
+    track,
+    dispose: () => {
+      track.stop();
+      source.disconnect();
+      ctx.close().catch(() => undefined);
+    },
+  };
+}
