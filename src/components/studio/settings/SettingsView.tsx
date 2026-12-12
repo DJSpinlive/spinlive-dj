@@ -12,6 +12,11 @@ import {
   Toggle,
 } from "@/components/studio/ui";
 import { useLocalStorage } from "@/hooks/useLocalStorage";
+import {
+  AudioMode,
+  DEFAULT_AUDIO_PREFS,
+  SETTINGS_STORAGE_KEY,
+} from "@/lib/studio/audioSettings";
 import { cn } from "@/lib/utils";
 import {
   useGetConnectStatusQuery,
@@ -79,8 +84,10 @@ const DEFAULT_PREFS = {
   audio: {
     inputId: "",
     outputId: "",
-    gain: 72,
-    noiseSuppression: true,
+    // Read by the live publisher — see lib/studio/audioSettings.ts.
+    mode: DEFAULT_AUDIO_PREFS.mode as AudioMode,
+    gain: DEFAULT_AUDIO_PREFS.gain,
+    loudness: DEFAULT_AUDIO_PREFS.loudness,
   },
 };
 
@@ -239,7 +246,7 @@ export default function SettingsView() {
     }
   };
   const [storedPrefs, setStoredPrefs] = useLocalStorage<Prefs>(
-    "spinlive_dj_settings_v1",
+    SETTINGS_STORAGE_KEY,
     DEFAULT_PREFS
   );
   // Merge so newly added keys get defaults on older saved blobs.
@@ -735,10 +742,45 @@ export default function SettingsView() {
                   </select>
                 </label>
               </div>
+              <label
+                htmlFor="set-audio-mode"
+                className="mt-4 flex flex-col gap-1.5"
+              >
+                <span className="text-xs font-bold text-studio-ink2">
+                  Audio mode
+                </span>
+                <select
+                  id="set-audio-mode"
+                  className={inputCls}
+                  value={prefs.audio.mode}
+                  onChange={(e) =>
+                    updatePrefs("audio", {
+                      mode: e.target.value === "voice" ? "voice" : "music",
+                    })
+                  }
+                >
+                  <option value="music">
+                    Music: full quality stereo, best for DJ sets
+                  </option>
+                  <option value="voice">
+                    Voice: noise and echo filtering, for talking
+                  </option>
+                </select>
+              </label>
+              <p className="mt-2 text-xs text-studio-ink2">
+                {prefs.audio.mode === "music"
+                  ? "Music mode sends your mix untouched at 128 kbps stereo. Use your mixer or audio interface (or a virtual device like BlackHole, Loopback or VB-Cable) as the input, not the laptop mic, and wear headphones: echo cancellation is off, so speakers will feed back into the stream."
+                  : "Voice mode filters background noise and echo and sends mono speech. Music will sound thin and muffled in this mode."}{" "}
+                Changes apply the next time you go live or switch device.
+              </p>
               <div className="mt-4">
                 <div className="mb-1.5 flex justify-between text-xs font-bold text-studio-ink2">
                   <span>Input gain</span>
-                  <span className="tabular-nums text-studio-ink">{gain}%</span>
+                  <span className="tabular-nums text-studio-ink">
+                    {gain === 50
+                      ? "0 dB"
+                      : `${gain > 50 ? "+" : ""}${(((gain - 50) / 50) * 12).toFixed(1)} dB`}
+                  </span>
                 </div>
                 <input
                   type="range"
@@ -752,18 +794,18 @@ export default function SettingsView() {
                   aria-label="Input gain"
                 />
               </div>
-              <SettingRow
-                title="Noise suppression"
-                detail="Filters crowd noise from your mic channel"
-              >
-                <Toggle
-                  checked={prefs.audio.noiseSuppression}
-                  onChange={(v) =>
-                    updatePrefs("audio", { noiseSuppression: v })
-                  }
-                  label="Noise suppression"
-                />
-              </SettingRow>
+              {prefs.audio.mode === "music" ? (
+                <SettingRow
+                  title="Loudness boost"
+                  detail="Compressor and limiter so your stream is as loud and even as TikTok or IG Live"
+                >
+                  <Toggle
+                    checked={prefs.audio.loudness}
+                    onChange={(v) => updatePrefs("audio", { loudness: v })}
+                    label="Loudness boost"
+                  />
+                </SettingRow>
+              ) : null}
               {savedNote}
             </SectionCard>
           ) : null}

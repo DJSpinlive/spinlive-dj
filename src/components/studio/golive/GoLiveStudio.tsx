@@ -415,6 +415,7 @@ export default function GoLiveStudio() {
     toggleCam,
     broadcast,
     localKbps,
+    localAudioKbps,
     publishQuality,
     chatConnected,
     messages,
@@ -497,6 +498,12 @@ export default function GoLiveStudio() {
       : streamState?.bitrate_kbps
         ? `${streamState.bitrate_kbps} kbps`
         : "—";
+  // Audio is a small slice of the total once video is on — show it on its
+  // own so a DJ can confirm music mode is actually sending ~128 kbps.
+  const bitrateDetail =
+    browserPublishing && localAudioKbps != null
+      ? `${bitrate} · audio ${localAudioKbps}`
+      : bitrate;
   const hasCamera = (mediaStream?.getVideoTracks().length ?? 0) > 0;
 
   return (
@@ -1153,7 +1160,7 @@ export default function GoLiveStudio() {
               <StatTile label="Requests Handled" value={String(handled)} />
               <StatTile label="Chat Messages" value={String(chatCount)} />
               <StatTile label="Health" value={health} hot={live} />
-              <StatTile label="Bitrate" value={bitrate} />
+              <StatTile label="Bitrate" value={bitrateDetail} />
             </div>
             {!live ? (
               <p className="px-1 text-center text-[11.5px] text-studio-ink3">

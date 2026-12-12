@@ -7,6 +7,12 @@
  */
 import { ConnectionQuality, Room, RoomEvent, Track } from "livekit-client";
 
+import {
+  audioPublishOptions,
+  processAudio,
+  ProcessedAudio,
+  readAudioPrefs,
+} from "@/lib/studio/audioSettings";
 import { StreamCredentials } from "@/types/streams.types";
 
 export type BroadcastState =
@@ -24,8 +30,15 @@ export interface BrowserBroadcast {
    * Outbound bitrate across all published tracks, from WebRTC sender stats.
    * Delta-based — the first call primes the counter and returns null.
    */
-  getBitrateKbps: () => Promise<number | null>;
+  getBitrateKbps: () => Promise<BitrateSample | null>;
   close: () => Promise<void>;
+}
+
+export interface BitrateSample {
+  /** Audio + video. */
+  totalKbps: number;
+  /** Audio only — should sit near 128 in music mode. */
+  audioKbps: number;
 }
 
 export function getPublishToken(creds: StreamCredentials): string | undefined {
@@ -59,6 +72,8 @@ export async function startBrowserBroadcast({
   onState?.("connecting");
   await room.connect(url, token);
 
+  let processed: ProcessedAudio | null = null;
+
   const publishStream = async (stream: MediaStream) => {
     const lp = room.localParticipant;
     // Unpublish whatever is currently going out (device switch, republish).
@@ -67,10 +82,18 @@ export async function startBrowserBroadcast({
         pub.track ? lp.unpublishTrack(pub.track, false) : Promise.resolve(null)
       )
     );
+    processed?.dispose();
+    processed = null;
+
     const [audio] = stream.getAudioTracks();
     const [video] = stream.getVideoTracks();
     if (audio) {
-      await lp.publishTrack(audio, { source: Track.Source.Microphone });
+      const prefs = readAudioPrefs();
+      processed = processAudio(audio, prefs);
+      await lp.publishTrack(processed?.track ?? audio, {
+        source: Track.Source.Microphone,
+        ...audioPublishOptions(prefs),
+      });
     }
     if (video) {
       await lp.publishTrack(video, { source: Track.Source.Camera });
@@ -80,13 +103,15 @@ export async function startBrowserBroadcast({
 
   /* Delta-based outbound bitrate from `outbound-rtp` sender stats. */
   let lastBytes = 0;
+  let lastAudioBytes = 0;
   let lastTs = 0;
-  const getBitrateKbps = async (): Promise<number | null> => {
+  const getBitrateKbps = async (): Promise<BitrateSample | null> => {
     const tracks = Array.from(
       room.localParticipant.trackPublications.values()
     ).flatMap((pub) => (pub.track ? [pub.track] : []));
 
     let bytes = 0;
+    let audioBytes = 0;
     await Promise.all(
       tracks.map(async (track) => {
         // LocalAudioTrack returns one stats object, LocalVideoTrack an array
@@ -99,7 +124,9 @@ export async function startBrowserBroadcast({
           const stats = await withStats.getSenderStats();
           const list = Array.isArray(stats) ? stats : stats ? [stats] : [];
           list.forEach((s) => {
-            bytes += (s as { bytesSent?: number }).bytesSent ?? 0;
+            const sent = (s as { bytesSent?: number }).bytesSent ?? 0;
+            bytes += sent;
+            if (track.kind === Track.Kind.Audio) audioBytes += sent;
           });
         } catch {
           // Stats unavailable mid-renegotiation — skip this sample.
@@ -109,13 +136,26 @@ export async function startBrowserBroadcast({
 
     const now = Date.now();
     const prevBytes = lastBytes;
+    const prevAudioBytes = lastAudioBytes;
     const prevTs = lastTs;
     lastBytes = bytes;
+    lastAudioBytes = audioBytes;
     lastTs = now;
     // No baseline yet, or counters reset after a republish.
-    if (!prevTs || bytes < prevBytes || now <= prevTs) return null;
+    if (
+      !prevTs ||
+      bytes < prevBytes ||
+      audioBytes < prevAudioBytes ||
+      now <= prevTs
+    ) {
+      return null;
+    }
     // (Δbytes × 8) bits / Δms ≡ kbit/s.
-    return Math.round(((bytes - prevBytes) * 8) / (now - prevTs));
+    const kbps = (delta: number) => Math.round((delta * 8) / (now - prevTs));
+    return {
+      totalKbps: kbps(bytes - prevBytes),
+      audioKbps: kbps(audioBytes - prevAudioBytes),
+    };
   };
 
   return {
@@ -124,6 +164,8 @@ export async function startBrowserBroadcast({
     getBitrateKbps,
     close: async () => {
       await room.disconnect();
+      processed?.dispose();
+      processed = null;
     },
   };
 }

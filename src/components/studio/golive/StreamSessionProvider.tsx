@@ -17,6 +17,7 @@ import {
   useState,
 } from "react";
 
+import { audioConstraints, readAudioPrefs } from "@/lib/studio/audioSettings";
 import { ChatConnection, openChatSocket } from "@/lib/studio/chatSocket";
 import {
   BroadcastState,
@@ -116,6 +117,8 @@ export interface StreamSessionValue {
   /* browser publish */
   broadcast: BroadcastState | "off";
   localKbps: number | null;
+  /** Outbound audio-only bitrate (≈128 in music mode). */
+  localAudioKbps: number | null;
   publishQuality: string | null;
   /* chat */
   chatConnected: boolean;
@@ -190,6 +193,7 @@ export function StreamSessionProvider({ children }: { children: ReactNode }) {
   const publisherRef = useRef<BrowserBroadcast | null>(null);
   const [broadcast, setBroadcast] = useState<BroadcastState | "off">("off");
   const [localKbps, setLocalKbps] = useState<number | null>(null);
+  const [localAudioKbps, setLocalAudioKbps] = useState<number | null>(null);
   const [publishQuality, setPublishQuality] = useState<string | null>(null);
 
   /* ---------- realtime chat ---------- */
@@ -239,12 +243,16 @@ export function StreamSessionProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (broadcast !== "publishing") {
       setLocalKbps(null);
+      setLocalAudioKbps(null);
       return undefined;
     }
     const id = setInterval(() => {
       publisherRef.current
         ?.getBitrateKbps()
-        .then((kbps) => setLocalKbps(kbps))
+        .then((sample) => {
+          setLocalKbps(sample?.totalKbps ?? null);
+          setLocalAudioKbps(sample?.audioKbps ?? null);
+        })
         .catch(() => undefined);
     }, 3000);
     return () => clearInterval(id);
@@ -297,9 +305,9 @@ export function StreamSessionProvider({ children }: { children: ReactNode }) {
   const requestMedia = useCallback(
     async (nextMicId?: string, nextCamId?: string) => {
       setPermission((p) => (p === "granted" ? p : "requesting"));
-      const audio: MediaTrackConstraints | boolean = nextMicId
-        ? { deviceId: { exact: nextMicId } }
-        : true;
+      // Music mode (default) turns off the browser's voice-call filters and
+      // asks for 48 kHz stereo — see lib/studio/audioSettings.ts.
+      const audio = audioConstraints(readAudioPrefs(), nextMicId);
       const video: MediaTrackConstraints | boolean = nextCamId
         ? { deviceId: { exact: nextCamId } }
         : true;
@@ -713,6 +721,7 @@ export function StreamSessionProvider({ children }: { children: ReactNode }) {
       toggleCam,
       broadcast,
       localKbps,
+      localAudioKbps,
       publishQuality,
       chatConnected,
       messages,
@@ -761,6 +770,7 @@ export function StreamSessionProvider({ children }: { children: ReactNode }) {
       toggleCam,
       broadcast,
       localKbps,
+      localAudioKbps,
       publishQuality,
       chatConnected,
       messages,
