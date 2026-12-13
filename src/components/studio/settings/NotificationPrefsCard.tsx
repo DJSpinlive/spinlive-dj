@@ -1,6 +1,6 @@
 "use client";
 
-import { Loader2, ShieldCheck } from "lucide-react";
+import { BellRing, Loader2, ShieldCheck } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import {
@@ -10,6 +10,7 @@ import {
   SectionCard,
   Toggle,
 } from "@/components/studio/ui";
+import useWebPush from "@/hooks/useWebPush";
 import {
   useGetNotificationPreferencesQuery,
   useUpdateNotificationPreferencesMutation,
@@ -81,6 +82,74 @@ function withGroup(
   return next;
 }
 
+const PUSH_STATUS: Record<
+  NotificationPermission | "unsupported",
+  { label: string; detail: string }
+> = {
+  granted: {
+    label: "On",
+    detail:
+      "This browser shows desktop alerts, even when the tab is in the background.",
+  },
+  default: {
+    label: "Off",
+    detail: "Get booking requests, reminders and tips as desktop alerts.",
+  },
+  denied: {
+    label: "Blocked",
+    detail:
+      "Notifications are blocked for this site. Allow them in your browser's site settings (icon left of the address bar), then reload.",
+  },
+  unsupported: {
+    label: "Not supported",
+    detail:
+      "This browser can't receive push notifications. On iPhone/iPad, add SpinLive to your Home Screen first.",
+  },
+};
+
+/** Registers *this* browser for push — separate from the per-account switches. */
+function BrowserPushRow() {
+  const push = useWebPush(true);
+  const status = PUSH_STATUS[push.permission];
+  return (
+    <div className="mb-2 flex items-center gap-3.5 rounded-xl border border-studio-line bg-white/[0.03] p-3.5">
+      <span className="grid h-9 w-9 flex-none place-items-center rounded-xl bg-studio-violet/15 text-studio-violetB">
+        <BellRing size={17} />
+      </span>
+      <div className="min-w-0 flex-1">
+        <div className="text-[13px] font-bold">
+          Push on this browser{" "}
+          <span
+            className={
+              push.permission === "granted"
+                ? "text-studio-good"
+                : "text-studio-ink3"
+            }
+          >
+            · {status.label}
+          </span>
+        </div>
+        <div className="text-xs text-studio-ink2">{status.detail}</div>
+        {push.error ? (
+          <div className="mt-1 text-xs font-semibold text-[#FDA4AF]">
+            {push.error}
+          </div>
+        ) : null}
+      </div>
+      {push.permission === "default" ? (
+        <GlassButton
+          variant="primary"
+          disabled={push.busy}
+          onClick={push.enable}
+        >
+          {push.busy ? <Loader2 size={14} className="animate-spin" /> : null}
+          Enable
+        </GlassButton>
+      ) : null}
+    </div>
+  );
+}
+
 export default function NotificationPrefsCard() {
   const { data, isLoading, isError, refetch } =
     useGetNotificationPreferencesQuery();
@@ -118,6 +187,7 @@ export default function NotificationPrefsCard() {
   return (
     <SectionCard>
       <CardTitle>Notifications</CardTitle>
+      <BrowserPushRow />
       {isLoading ? (
         <div className="flex items-center gap-2 py-6 text-xs text-studio-ink2">
           <Loader2 size={14} className="animate-spin" /> Loading preferences…

@@ -23,10 +23,18 @@ type Permission = NotificationPermission | "unsupported";
  * (re-registered every load — it's an upsert), refreshes the feed when a
  * push lands in a focused tab, and unregisters on logout.
  */
-export default function useWebPush(enabled: boolean) {
+export default function useWebPush(
+  enabled: boolean,
+  /**
+   * Re-register on load + listen for foreground pushes. Only the studio
+   * shell sets this; other callers just read state / call enable().
+   */
+  background = false
+) {
   const dispatch = useAppDispatch();
   const [permission, setPermission] = useState<Permission>("unsupported");
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [register] = useRegisterPushDeviceMutation();
   const [unregister] = useUnregisterPushDeviceMutation();
 
@@ -42,9 +50,22 @@ export default function useWebPush(enabled: boolean) {
     if (!enabled) return undefined;
     let cancelled = false;
     let unsubscribe: () => void = () => undefined;
+    let status: PermissionStatus | null = null;
+    const sync = () => setPermission(Notification.permission);
     isPushSupported().then((ok) => {
       if (cancelled || !ok) return;
-      setPermission(Notification.permission);
+      sync();
+      // Keep every caller in step when permission changes (e.g. enabled
+      // from Settings while the drawer prompt is mounted).
+      navigator.permissions
+        ?.query({ name: "notifications" })
+        .then((s) => {
+          if (cancelled) return;
+          status = s;
+          s.addEventListener("change", sync);
+        })
+        .catch(() => undefined);
+      if (!background) return;
       // Never prompt on load — only refresh an already-granted registration.
       if (Notification.permission === "granted") {
         registerToken().catch(() => undefined);
@@ -56,16 +77,18 @@ export default function useWebPush(enabled: boolean) {
     return () => {
       cancelled = true;
       unsubscribe();
+      status?.removeEventListener("change", sync);
     };
-  }, [enabled, registerToken, dispatch]);
+  }, [enabled, background, registerToken, dispatch]);
 
   /** From a click: prompts for permission, then registers. */
   const enable = useCallback(async () => {
     setBusy(true);
+    setError(null);
     try {
       await registerToken();
     } catch {
-      // Registration failed — the prompt stays so they can retry.
+      setError("Couldn't turn on push for this browser — try again.");
     } finally {
       setBusy(false);
     }
@@ -83,5 +106,5 @@ export default function useWebPush(enabled: boolean) {
     setStoredPushToken(null);
   }, [unregister]);
 
-  return { permission, busy, enable, unregisterDevice };
+  return { permission, busy, error, enable, unregisterDevice };
 }

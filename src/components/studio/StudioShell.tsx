@@ -121,7 +121,7 @@ export default function StudioShell({ children }: { children: ReactNode }) {
     refetchNotifs().catch(() => undefined);
   };
 
-  const push = useWebPush(Boolean(user));
+  const push = useWebPush(Boolean(user), true);
 
   const [logoutUser, { isLoading: loggingOut }] = useLogoutUserMutation();
 

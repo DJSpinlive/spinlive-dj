@@ -12,6 +12,7 @@ import {
 } from "@/components/studio/charts";
 import {
   PayoutHistory,
+  SetupPayoutsDialog,
   WithdrawDialog,
 } from "@/components/studio/earnings/Payouts";
 import TransactionsTable from "@/components/studio/earnings/TransactionsTable";
@@ -164,13 +165,9 @@ export default function EarningsView() {
   );
   const hasPending = pendingPayouts.length > 0;
 
-  // ?withdraw=1 from the dashboard: not set up yet → onboarding instead
-  useEffect(() => {
-    if (withdrawOpen && connect && !connect.payoutEligible) {
-      setWithdrawOpen(false);
-      router.push("/studio/settings?section=bank");
-    }
-  }, [withdrawOpen, connect, router]);
+  // Withdraw (button or ?withdraw=1) before payouts are enabled → the
+  // setup prompt instead of the withdraw dialog.
+  const needsSetup = Boolean(connect && !payoutEligible);
 
   useEffect(() => setPollPayouts(hasPending), [hasPending]);
 
@@ -213,22 +210,13 @@ export default function EarningsView() {
           </p>
         </div>
         <div className="ml-auto">
-          {connect && !payoutEligible ? (
-            <GlassButton
-              variant="primary"
-              onClick={() => router.push("/studio/settings?section=bank")}
-            >
-              <ArrowDownToLine size={15} /> Set up payouts
-            </GlassButton>
-          ) : (
-            <GlassButton
-              variant="primary"
-              disabled={!payoutEligible || funded.length === 0}
-              onClick={() => setWithdrawOpen(true)}
-            >
-              <ArrowDownToLine size={15} /> Withdraw Funds
-            </GlassButton>
-          )}
+          <GlassButton
+            variant="primary"
+            disabled={!connect || (payoutEligible && funded.length === 0)}
+            onClick={() => setWithdrawOpen(true)}
+          >
+            <ArrowDownToLine size={15} /> Withdraw Funds
+          </GlassButton>
         </div>
       </div>
 
@@ -333,6 +321,16 @@ export default function EarningsView() {
       <PayoutHistory
         payouts={payoutList?.payouts ?? []}
         loading={payoutsLoading}
+      />
+
+      <SetupPayoutsDialog
+        open={withdrawOpen && needsSetup}
+        onClose={() => setWithdrawOpen(false)}
+        onSetup={() => {
+          setWithdrawOpen(false);
+          router.push("/studio/settings?section=bank");
+        }}
+        detailsSubmitted={connect?.detailsSubmitted ?? false}
       />
 
       <WithdrawDialog

@@ -1,6 +1,6 @@
 "use client";
 
-import { X } from "lucide-react";
+import { Landmark, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
 import {
@@ -67,6 +67,84 @@ const RESULT_COPY: Record<
       `${p.failureMessage ?? "Stripe rejected the transfer."} The money is back in your balance.`,
   },
 };
+
+/**
+ * Shown when a DJ hits Withdraw before Stripe Connect payouts are enabled.
+ * `detailsSubmitted` = onboarding done, Stripe still verifying.
+ */
+export function SetupPayoutsDialog({
+  open,
+  onClose,
+  onSetup,
+  detailsSubmitted,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onSetup: () => void;
+  detailsSubmitted: boolean;
+}) {
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
+  return (
+    <div
+      className={cn(
+        "fixed inset-0 z-[150] grid place-items-center bg-black/65 backdrop-blur-sm",
+        open ? "" : "hidden"
+      )}
+    >
+      <button
+        type="button"
+        tabIndex={-1}
+        aria-label="Close payout setup dialog"
+        onClick={onClose}
+        className="absolute inset-0 cursor-default"
+      />
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Set up payouts"
+        className="relative w-[400px] max-w-[92vw] rounded-2xl border border-studio-line2 bg-studio-surface2 p-5 text-center shadow-2xl"
+      >
+        <button
+          type="button"
+          aria-label="Close"
+          onClick={onClose}
+          className="absolute right-3 top-3 grid h-8 w-8 place-items-center rounded-lg text-studio-ink2 hover:bg-white/5"
+        >
+          <X size={16} />
+        </button>
+        <span className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-studio-violet/15 text-studio-violetB">
+          <Landmark size={22} />
+        </span>
+        <h3 className="mt-3 text-base font-bold">
+          {detailsSubmitted
+            ? "Payouts aren't enabled yet"
+            : "Set up payouts to withdraw"}
+        </h3>
+        <p className="mt-1.5 text-[12.5px] text-studio-ink2">
+          {detailsSubmitted
+            ? "Stripe is still verifying your details, or needs a bit more information. Check your payout account to see what's outstanding."
+            : "Connect a bank account through Stripe so we can send your earnings. It takes a few minutes."}
+        </p>
+        <div className="mt-5 flex gap-2.5">
+          <GlassButton className="flex-1" onClick={onClose}>
+            Not now
+          </GlassButton>
+          <GlassButton variant="primary" className="flex-1" onClick={onSetup}>
+            {detailsSubmitted ? "Check payout account" : "Set up payouts"}
+          </GlassButton>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 /**
  * Withdraw flow per the payouts guide: one Idempotency-Key per deliberate
