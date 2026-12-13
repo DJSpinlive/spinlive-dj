@@ -32,7 +32,11 @@ export const authApi = baseSlice.injectEndpoints({
       query: (user: LoginUserRequest) => ({
         url: `${BASE_PATHS.AUTH_SERVICE}/login`,
         method: "POST",
-        body: user,
+        body: {
+          email: user.email,
+          password: user.password,
+          role: "dj",
+        },
       }),
     }),
     verifyAccount: builder.mutation<

@@ -2,6 +2,7 @@
 export { baseSlice } from "./apiSlice";
 export * from "./authApi";
 export * from "./bookingsApi";
+export * from "./notificationsApi";
 export * from "./paymentsApi";
 export * from "./streamsApi";
 export * from "./userApi";

@@ -5,41 +5,42 @@ import {
   Calendar,
   CalendarCheck,
   ChevronDown,
-  Clock as ClockIcon,
   DollarSign,
   Heart,
   HelpCircle,
   LayoutGrid,
+  Loader2,
   LogOut,
-  Music,
+  Mic,
   Radio,
   Search,
   Settings,
+  ShieldCheck,
   User,
   Wallet,
   X,
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import {
-  ReactNode,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { ReactNode, useCallback, useRef, useState } from "react";
 
 import useClickOutside from "@/hooks/useClickOutside";
+import useWebPush from "@/hooks/useWebPush";
+import {
+  notifHref,
+  NotifIconKind,
+  notifIconKind,
+} from "@/lib/studio/notifications";
 import { cn } from "@/lib/utils";
 import {
-  useGetBookingsQuery,
+  useGetNotificationsQuery,
   useGetUserQuery,
   useLogoutUserMutation,
+  useMarkAllNotificationsReadMutation,
+  useMarkNotificationReadMutation,
 } from "@/store/api";
 import { useAppDispatch } from "@/store/hooks";
 import { logout } from "@/store/slices/authSlice";
-import { Booking } from "@/types/bookings.types";
 import {
   clearAllAuthCookies,
   getRefreshTokenFromCookie,
@@ -62,93 +63,20 @@ const NAV = [
   { href: "/studio/settings", label: "Settings", icon: Settings },
 ];
 
-const NOTIF_ICONS = {
+const NOTIF_ICONS: Record<NotifIconKind, { icon: typeof Bell; cls: string }> = {
   booking: {
     icon: CalendarCheck,
     cls: "bg-studio-violet/15 text-studio-violetB",
   },
-  tip: { icon: DollarSign, cls: "bg-studio-good/15 text-studio-good" },
-  request: { icon: Music, cls: "bg-studio-pink/15 text-studio-pink" },
-  reminder: { icon: ClockIcon, cls: "bg-studio-warn/15 text-studio-warn" },
+  money: { icon: DollarSign, cls: "bg-studio-good/15 text-studio-good" },
   payout: { icon: Wallet, cls: "bg-studio-blue/15 text-studio-blue" },
-  follower: { icon: Heart, cls: "bg-studio-pink/15 text-studio-pink" },
-} as const;
+  live: { icon: Mic, cls: "bg-studio-pink/15 text-studio-pink" },
+  social: { icon: Heart, cls: "bg-studio-pink/15 text-studio-pink" },
+  account: { icon: ShieldCheck, cls: "bg-studio-warn/15 text-studio-warn" },
+};
 
-type NotifKind = keyof typeof NOTIF_ICONS;
-
-interface StudioNotif {
-  id: string;
-  kind: NotifKind;
-  title: string;
-  detail: string;
-  at: string;
-}
-
-const READ_KEY = "spinlive_dj_notif_read_v1";
-
-function fmtEventDate(iso: string): string {
-  return new Date(`${iso}T00:00:00`).toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-  });
-}
-
-function timeAgo(iso: string): string {
-  const ms = Date.now() - new Date(iso).getTime();
-  if (!Number.isFinite(ms)) return "";
-  const m = Math.floor(ms / 60000);
-  if (m < 1) return "just now";
-  if (m < 60) return `${m}m ago`;
-  const h = Math.floor(m / 60);
-  if (h < 24) return `${h}h ago`;
-  const d = Math.floor(h / 24);
-  return `${d}d ago`;
-}
-
-/** Notifications derived from the DJ's real bookings (no seeded data). */
-function notifsFromBookings(bookings: Booking[]): StudioNotif[] {
-  const out: StudioNotif[] = [];
-  bookings.forEach((b) => {
-    const what = `${b.endUserDisplayName} · ${b.eventType} on ${fmtEventDate(b.eventDate)}`;
-    switch (b.status) {
-      case "pending_dj_review":
-        out.push({
-          id: `${b.id}:new`,
-          kind: "booking",
-          title: "New booking request",
-          detail: what,
-          at: b.createdAt,
-        });
-        break;
-      case "confirmed":
-        out.push({
-          id: `${b.id}:confirmed`,
-          kind: "booking",
-          title: "Booking confirmed",
-          detail: what,
-          at: b.updatedAt,
-        });
-        break;
-      case "cancelled_by_user":
-      case "declined_by_end_user":
-      case "cancelled_by_admin":
-        out.push({
-          id: `${b.id}:${b.status}`,
-          kind: "reminder",
-          title:
-            b.status === "cancelled_by_admin"
-              ? "Booking cancelled by SpinLive"
-              : "Booking cancelled by the fan",
-          detail: what,
-          at: b.updatedAt,
-        });
-        break;
-      default:
-        break;
-    }
-  });
-  return out.sort((a, c) => c.at.localeCompare(a.at)).slice(0, 30);
-}
+/** Badge source: no count endpoint, so fetch up to 200 unread ids. */
+const UNREAD_LIMIT = 200;
 
 function Pill({ children }: { children: ReactNode }) {
   return (
@@ -168,41 +96,39 @@ export default function StudioShell({ children }: { children: ReactNode }) {
   const closeMenu = useCallback(() => setMenuOpen(false), []);
   useClickOutside(menuRef, closeMenu);
   const { data: user } = useGetUserQuery();
-  const { data: bookings = [] } = useGetBookingsQuery(
-    {},
-    { pollingInterval: 60_000 }
+  // No live socket for notifications (and no web push yet) — poll the
+  // unread badge, refetch on window focus, and refresh the feed on open.
+  const { data: unreadItems = [] } = useGetNotificationsQuery(
+    { unread_only: true, limit: UNREAD_LIMIT },
+    { pollingInterval: 60_000, refetchOnFocus: true }
   );
-  const [readIds, setReadIds] = useState<string[]>([]);
-  useEffect(() => {
-    try {
-      const raw = window.localStorage.getItem(READ_KEY);
-      if (raw) setReadIds(JSON.parse(raw) as string[]);
-    } catch {
-      // Storage unavailable — everything just shows as unread.
-    }
-  }, []);
-  const notifs = useMemo(
-    () =>
-      notifsFromBookings(bookings).map((n) => ({
-        ...n,
-        unread: !readIds.includes(n.id),
-      })),
-    [bookings, readIds]
+  const {
+    data: notifs = [],
+    isLoading: notifsLoading,
+    isError: notifsError,
+    refetch: refetchNotifs,
+  } = useGetNotificationsQuery(
+    { limit: 50 },
+    { skip: !notifOpen, refetchOnMountOrArgChange: true }
   );
-  const unread = notifs.filter((n) => n.unread).length;
-  const markAllRead = () => {
-    const ids = Array.from(new Set([...readIds, ...notifs.map((n) => n.id)]));
-    setReadIds(ids);
-    try {
-      window.localStorage.setItem(READ_KEY, JSON.stringify(ids.slice(-500)));
-    } catch {
-      // ignore
-    }
+  const unread = unreadItems.length;
+  const unreadLabel = unread >= UNREAD_LIMIT ? `${UNREAD_LIMIT - 1}+` : unread;
+  const [markRead] = useMarkNotificationReadMutation();
+  const [markAllRead, { isLoading: markingAll }] =
+    useMarkAllNotificationsReadMutation();
+  const openNotifs = () => {
+    setNotifOpen(true);
+    refetchNotifs().catch(() => undefined);
   };
+
+  const push = useWebPush(Boolean(user));
 
   const [logoutUser, { isLoading: loggingOut }] = useLogoutUserMutation();
 
   const handleLogout = async () => {
+    // Unregister before the token goes, or this browser keeps getting
+    // the previous account's pushes.
+    await push.unregisterDevice();
     try {
       await logoutUser({
         refresh_token: getRefreshTokenFromCookie(),
@@ -310,13 +236,13 @@ export default function StudioShell({ children }: { children: ReactNode }) {
           <button
             type="button"
             aria-label={`Notifications, ${unread} unread`}
-            onClick={() => setNotifOpen(true)}
+            onClick={openNotifs}
             className="relative grid h-9 w-9 place-items-center rounded-xl border border-studio-line bg-white/5 text-studio-ink2 hover:bg-white/10 hover:text-studio-ink"
           >
             <Bell size={17} />
             {unread > 0 ? (
               <span className="absolute -right-1 -top-1 grid h-4 min-w-4 place-items-center rounded-full border-2 border-studio-bg bg-studio-pink px-1 text-[10px] font-extrabold text-[#14041c]">
-                {unread}
+                {unreadLabel}
               </span>
             ) : null}
           </button>
@@ -406,12 +332,12 @@ export default function StudioShell({ children }: { children: ReactNode }) {
       >
         <div className="flex items-center gap-2.5 border-b border-studio-line p-5">
           <h3 className="text-[15px] font-bold">Notifications</h3>
-          {unread > 0 ? <Pill>{unread} new</Pill> : null}
+          {unread > 0 ? <Pill>{unreadLabel} new</Pill> : null}
           <button
             type="button"
             className="ml-auto text-xs font-semibold text-studio-link hover:text-studio-linkHover hover:underline"
-            onClick={markAllRead}
-            disabled={unread === 0}
+            onClick={() => markAllRead().catch(() => undefined)}
+            disabled={unread === 0 || markingAll}
           >
             Mark all read
           </button>
@@ -425,50 +351,87 @@ export default function StudioShell({ children }: { children: ReactNode }) {
           </button>
         </div>
         <div className="studio-scroll flex-1 space-y-1 overflow-y-auto p-3">
-          {notifs.length === 0 ? (
+          {push.permission === "default" ? (
+            <div className="mb-2 flex items-center gap-3 rounded-xl border border-studio-violet/30 bg-studio-violet/10 p-3 text-[12.5px]">
+              <div className="flex-1">
+                <b className="font-bold">Turn on desktop alerts</b>
+                <div className="text-studio-ink2">
+                  Get booking requests, reminders and tips even when this tab is
+                  in the background.
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={push.busy}
+                onClick={push.enable}
+                className="rounded-lg bg-studio-violet px-3 py-1.5 text-xs font-bold text-white hover:bg-studio-violetHover disabled:opacity-60"
+              >
+                {push.busy ? "…" : "Enable"}
+              </button>
+            </div>
+          ) : null}
+          {notifsLoading ? (
+            <div className="flex items-center justify-center gap-2 py-16 text-xs text-studio-ink2">
+              <Loader2 size={14} className="animate-spin" /> Loading…
+            </div>
+          ) : notifsError ? (
+            <div className="flex flex-col items-center gap-2 px-6 py-16 text-center text-xs text-studio-ink2">
+              Couldn&apos;t load notifications.
+              <button
+                type="button"
+                className="font-semibold text-studio-link hover:underline"
+                onClick={() => refetchNotifs()}
+              >
+                Retry
+              </button>
+            </div>
+          ) : notifs.length === 0 ? (
             <div className="flex flex-col items-center gap-2 px-6 py-16 text-center">
               <span className="grid h-10 w-10 place-items-center rounded-xl bg-studio-violet/15 text-studio-violetB">
                 <Bell size={18} />
               </span>
               <b className="text-[13px]">You&apos;re all caught up</b>
               <span className="text-xs text-studio-ink3">
-                Booking requests and updates will show up here.
+                Bookings, tips, payouts and followers will show up here.
               </span>
             </div>
           ) : null}
-          {notifs.map((n) => {
-            const { icon: Icon, cls } = NOTIF_ICONS[n.kind];
-            return (
-              <Link
-                href="/studio/bookings"
-                onClick={() => setNotifOpen(false)}
-                key={n.id}
-                className={cn(
-                  "flex gap-3 rounded-xl p-3 hover:bg-white/5",
-                  n.unread && "bg-studio-violet/10"
-                )}
-              >
-                <span
-                  className={cn(
-                    "grid h-[34px] w-[34px] flex-none place-items-center rounded-xl",
-                    cls
-                  )}
-                >
-                  <Icon size={16} />
-                </span>
-                <div className="min-w-0 flex-1 text-[12.5px]">
-                  <b className="font-bold">{n.title}</b>
-                  <div className="text-studio-ink2">{n.detail}</div>
-                  <div className="mt-0.5 text-[10.5px] text-studio-ink3">
-                    {timeAgo(n.at)}
-                  </div>
-                </div>
-                {n.unread ? (
-                  <span className="mt-1.5 h-2 w-2 flex-none rounded-full bg-studio-violetB" />
-                ) : null}
-              </Link>
-            );
-          })}
+          {notifsLoading || notifsError
+            ? null
+            : notifs.map((n) => {
+                const { icon: Icon, cls } = NOTIF_ICONS[notifIconKind(n.type)];
+                const isUnread = !n.is_read;
+                return (
+                  <Link
+                    href={notifHref(n)}
+                    onClick={() => {
+                      setNotifOpen(false);
+                      if (isUnread) markRead(n.id).catch(() => undefined);
+                    }}
+                    key={n.id}
+                    className={cn(
+                      "flex gap-3 rounded-xl p-3 hover:bg-white/5",
+                      isUnread && "bg-studio-violet/10"
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        "grid h-[34px] w-[34px] flex-none place-items-center rounded-xl",
+                        cls
+                      )}
+                    >
+                      <Icon size={16} />
+                    </span>
+                    <div className="min-w-0 flex-1 text-[12.5px]">
+                      <b className="font-bold">{n.title}</b>
+                      <div className="text-studio-ink2">{n.body}</div>
+                    </div>
+                    {isUnread ? (
+                      <span className="mt-1.5 h-2 w-2 flex-none rounded-full bg-studio-violetB" />
+                    ) : null}
+                  </Link>
+                );
+              })}
         </div>
       </aside>
     </div>

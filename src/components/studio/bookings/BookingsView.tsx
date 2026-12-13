@@ -10,7 +10,8 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useMemo, useState } from "react";
 
 import BookedCall from "@/components/studio/bookings/BookedCall";
 import {
@@ -176,6 +177,17 @@ function BookingReviewSection({ bookingId }: { bookingId: string }) {
   );
 }
 
+/** `?booking=<id>` (from a notification) opens that booking's drawer. */
+function BookingParamListener({ onOpen }: { onOpen: (_id: string) => void }) {
+  const params = useSearchParams();
+  const id = params.get("booking");
+  useEffect(() => {
+    if (id) onOpen(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
+  return null;
+}
+
 export default function BookingsView() {
   const [tab, setTab] = useState<TabKey>("upcoming");
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -288,8 +300,18 @@ export default function BookingsView() {
 
   const busy = accepting || completing || cancelling;
 
+  // Switch to the deep-linked booking's tab once the list has it.
+  useEffect(() => {
+    const b = selectedId ? bookings.find((x) => x.id === selectedId) : null;
+    if (b) setTab(bucket(b));
+  }, [selectedId, bookings]);
+
   return (
     <div>
+      <Suspense fallback={null}>
+        <BookingParamListener onOpen={setSelectedId} />
+      </Suspense>
+
       <div className="mb-5 flex flex-wrap items-end gap-4">
         <div>
           <h1 className="text-[22px] font-bold tracking-tight">Bookings</h1>

@@ -3,6 +3,7 @@
 import { Loader2 } from "lucide-react";
 import { ReactNode, useEffect, useState } from "react";
 
+import NotificationPrefsCard from "@/components/studio/settings/NotificationPrefsCard";
 import {
   CardTitle,
   GlassButton,
@@ -67,14 +68,6 @@ const PAYOUT_COUNTRIES = [
 
 /** Device-level studio preferences (encoder, audio, alerts). */
 const DEFAULT_PREFS = {
-  notifs: {
-    bookings: true,
-    tips: true,
-    requests: true,
-    reminders: true,
-    payouts: true,
-    followers: false,
-  },
   privacy: { showEarnings: false, allowDMs: true },
   streaming: {
     resolution: "1080p · 60fps",
@@ -252,7 +245,6 @@ export default function SettingsView() {
   );
   // Merge so newly added keys get defaults on older saved blobs.
   const prefs: Prefs = {
-    notifs: { ...DEFAULT_PREFS.notifs, ...storedPrefs?.notifs },
     privacy: { ...DEFAULT_PREFS.privacy, ...storedPrefs?.privacy },
     streaming: { ...DEFAULT_PREFS.streaming, ...storedPrefs?.streaming },
     audio: { ...DEFAULT_PREFS.audio, ...storedPrefs?.audio },
@@ -265,10 +257,8 @@ export default function SettingsView() {
     setStoredPrefs({ ...prefs, [key]: { ...prefs[key], ...patch } });
     setPrefsSaved(true);
   };
-  const { notifs, privacy } = prefs;
+  const { privacy } = prefs;
   const { gain } = prefs.audio;
-  const setNotifs = (fn: (_n: Prefs["notifs"]) => Prefs["notifs"]) =>
-    updatePrefs("notifs", fn(notifs));
   const setPrivacy = (fn: (_p: Prefs["privacy"]) => Prefs["privacy"]) =>
     updatePrefs("privacy", fn(privacy));
   const savedNote = prefsSaved ? (
@@ -512,69 +502,7 @@ export default function SettingsView() {
             </SectionCard>
           ) : null}
 
-          {section === "Notifications" ? (
-            <SectionCard>
-              <CardTitle>Notifications</CardTitle>
-              <SettingRow
-                title="New bookings"
-                detail="Requests and confirmations"
-              >
-                <Toggle
-                  checked={notifs.bookings}
-                  onChange={(v) => setNotifs((n) => ({ ...n, bookings: v }))}
-                  label="New bookings"
-                />
-              </SettingRow>
-              <SettingRow title="Tips" detail="When a fan tips during a stream">
-                <Toggle
-                  checked={notifs.tips}
-                  onChange={(v) => setNotifs((n) => ({ ...n, tips: v }))}
-                  label="Tips"
-                />
-              </SettingRow>
-              <SettingRow
-                title="Song requests"
-                detail="New paid requests while live"
-              >
-                <Toggle
-                  checked={notifs.requests}
-                  onChange={(v) => setNotifs((n) => ({ ...n, requests: v }))}
-                  label="Song requests"
-                />
-              </SettingRow>
-              <SettingRow
-                title="Booking reminders"
-                detail="24h and 2h before each event"
-              >
-                <Toggle
-                  checked={notifs.reminders}
-                  onChange={(v) => setNotifs((n) => ({ ...n, reminders: v }))}
-                  label="Booking reminders"
-                />
-              </SettingRow>
-              <SettingRow
-                title="Payouts"
-                detail="When money lands in your bank"
-              >
-                <Toggle
-                  checked={notifs.payouts}
-                  onChange={(v) => setNotifs((n) => ({ ...n, payouts: v }))}
-                  label="Payouts"
-                />
-              </SettingRow>
-              <SettingRow
-                title="New followers"
-                detail="Daily digest, never per-follow"
-              >
-                <Toggle
-                  checked={notifs.followers}
-                  onChange={(v) => setNotifs((n) => ({ ...n, followers: v }))}
-                  label="New followers"
-                />
-              </SettingRow>
-              {savedNote}
-            </SectionCard>
-          ) : null}
+          {section === "Notifications" ? <NotificationPrefsCard /> : null}
 
           {section === "Streaming" ? (
             <SectionCard>

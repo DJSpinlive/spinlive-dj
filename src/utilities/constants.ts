@@ -13,7 +13,7 @@ export const BASE_PATHS = {
   USER_SERVICE: "/users",
   STREAMS_SERVICE: "/streams",
   AUTH_SERVICE: "/auth",
-  NOTIFICATION_SERVICE: "/notification",
+  NOTIFICATION_SERVICE: "/notifications",
   BOOKINGS_SERVICE: "/bookings",
   PAYMENTS_SERVICE: "/payments",
   SESSIONS_SERVICE: "/sessions",
