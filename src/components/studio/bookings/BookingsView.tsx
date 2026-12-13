@@ -10,8 +10,9 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
+import BookedCall from "@/components/studio/bookings/BookedCall";
 import {
   EmptyState,
   GlassButton,
@@ -30,6 +31,7 @@ import {
   useSubmitBookingQuoteMutation,
 } from "@/store/api";
 import { Booking, BookingStatus } from "@/types/bookings.types";
+import { bookingHasCall } from "@/utilities/booking-helpers";
 
 type TabKey = "upcoming" | "pending" | "past" | "cancelled";
 
@@ -182,6 +184,12 @@ export default function BookingsView() {
   // Electron and some browsers, which made Decline a silent no-op.
   const [reasonFor, setReasonFor] = useState<"decline" | "cancel" | null>(null);
   const [reason, setReason] = useState("");
+  // Ticks so the call Join button enables/disables as its window opens.
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(new Date()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const {
     data: bookings = [],
@@ -480,6 +488,13 @@ export default function BookingsView() {
                   </div>
                 ) : null}
               </section>
+
+              {bookingHasCall(selected) ? (
+                <section>
+                  <Micro className="mb-2">Video call</Micro>
+                  <BookedCall booking={selected} now={now} />
+                </section>
+              ) : null}
 
               {selected.genreNotes || selected.specialRequests ? (
                 <section>

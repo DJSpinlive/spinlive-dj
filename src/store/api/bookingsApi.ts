@@ -8,6 +8,7 @@ import {
   BookingReview,
   GetBookingsParams,
   GetBookingsResponse,
+  SessionJoinResponse,
 } from "@/types/bookings.types";
 import { BASE_PATHS } from "@/utilities";
 import { removeEmptyParams } from "@/utilities/helpers";
@@ -110,6 +111,29 @@ export const bookingsApi = baseSlice.injectEndpoints({
       ],
     }),
 
+    /**
+     * Fresh LiveKit token for a booked call. Call right before connecting —
+     * the token expires 30s after issue; never reuse an old one.
+     */
+    joinSession: builder.mutation<SessionJoinResponse, string>({
+      query: (bookingId) => ({
+        url: `${BASE_PATHS.SESSIONS_SERVICE}/${bookingId}/join`,
+        method: "POST",
+      }),
+    }),
+
+    /** DJ only: closes the room for both sides and blocks rejoining. */
+    endSession: builder.mutation<void, string>({
+      query: (bookingId) => ({
+        url: `${BASE_PATHS.SESSIONS_SERVICE}/${bookingId}/end`,
+        method: "POST",
+      }),
+      invalidatesTags: (_result, _error, id) => [
+        { type: "Bookings", id },
+        "Bookings",
+      ],
+    }),
+
     getDjAvailability: builder.query<
       BookingAvailability,
       { djId: string; date: string }
@@ -166,6 +190,8 @@ export const {
   useSubmitBookingQuoteMutation,
   useCompleteBookingMutation,
   useCancelBookingMutation,
+  useJoinSessionMutation,
+  useEndSessionMutation,
   useGetDjAvailabilityQuery,
   useGetDjAvailabilityRangeQuery,
   useBlockAvailabilitySlotMutation,

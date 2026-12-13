@@ -105,6 +105,13 @@ export interface BookingAvailability {
   blockedSlots: BlockedSlot[];
 }
 
+/** LiveKit credentials for a booked video call. Token expires ~30s after issue. */
+export interface SessionJoinResponse {
+  url: string;
+  token: string;
+  room: string;
+}
+
 /** Fan's 1–5 rating of a completed booking (separate from the DJ-level rating). */
 export interface BookingReview {
   id: string;

@@ -45,6 +45,7 @@ export default function LoginPage() {
     register,
     handleSubmit,
     setValue,
+    getValues,
     formState: { errors, isSubmitting },
   } = useForm<LoginFormValues>({
     resolver: yupResolver(loginSchema),
@@ -61,6 +62,7 @@ export default function LoginPage() {
     const email = params.get("email");
     if (email) setValue("email", email);
     setVerifiedNotice(params.get("verified") === "1");
+    setResetNotice(params.get("reset") === "1");
   }, [setValue]);
 
   const onSubmit: SubmitHandler<LoginFormValues> = async (values) => {
@@ -146,6 +148,14 @@ export default function LoginPage() {
                   Email verified — log in to continue.
                 </p>
               )}
+              {!submitError && resetNotice && (
+                <p
+                  role="status"
+                  className="rounded-lg border border-[#6f57f3]/40 bg-[#6f57f3]/10 px-3 py-2 text-sm text-[#d5cbff]"
+                >
+                  Password reset — log in with your new password.
+                </p>
+              )}
 
               <FormInput
                 id="email"
@@ -186,22 +196,19 @@ export default function LoginPage() {
               <div className="flex justify-end">
                 <button
                   type="button"
-                  onClick={() => setResetNotice(true)}
-                  aria-expanded={resetNotice}
+                  onClick={() => {
+                    const email = getValues("email").trim();
+                    router.push(
+                      email
+                        ? `/forgot-password?email=${encodeURIComponent(email)}`
+                        : "/forgot-password"
+                    );
+                  }}
                   className="text-sm font-medium text-[#7b63f8] transition hover:text-[#9d8dff]"
                 >
                   Forgot Password?
                 </button>
               </div>
-              {resetNotice ? (
-                <p
-                  role="status"
-                  className="rounded-lg border border-[#6f57f3]/40 bg-[#6f57f3]/10 px-3 py-2 text-sm text-[#d5cbff]"
-                >
-                  Self-service password reset is coming soon. Contact SpinLive
-                  support from your registered email to reset your password.
-                </p>
-              ) : null}
 
               <FormButton
                 type="submit"

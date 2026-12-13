@@ -351,6 +351,31 @@ export function toBookingEventDateIso(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
+/** Join opens this long before start and stays open this long after end. */
+export const CALL_JOIN_GRACE_MINUTES = 15;
+
+/** Confirmed virtual/hybrid bookings have a video call. */
+export function bookingHasCall(b: Booking): boolean {
+  return (
+    b.status === "confirmed" &&
+    (b.locationType === "virtual" || b.locationType === "hybrid")
+  );
+}
+
+/**
+ * Whether Join should be enabled right now (15 min before start → 15 min
+ * after end). Advisory only — the server enforces the same window.
+ */
+export function bookingCallJoinable(b: Booking, now = new Date()): boolean {
+  if (!bookingHasCall(b)) return false;
+  const grace = CALL_JOIN_GRACE_MINUTES * 60_000;
+  const t = now.getTime();
+  return (
+    t >= parseBookingStart(b).getTime() - grace &&
+    t <= parseBookingEnd(b).getTime() + grace
+  );
+}
+
 const CANCELLABLE: Booking["status"][] = [
   "pending_dj_review",
   "awaiting_end_user_confirmation",

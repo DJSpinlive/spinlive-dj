@@ -16,4 +16,5 @@ export const BASE_PATHS = {
   NOTIFICATION_SERVICE: "/notification",
   BOOKINGS_SERVICE: "/bookings",
   PAYMENTS_SERVICE: "/payments",
+  SESSIONS_SERVICE: "/sessions",
 };

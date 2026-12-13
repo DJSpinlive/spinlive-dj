@@ -19,6 +19,7 @@ import {
 } from "@/lib/studio/audioSettings";
 import { cn } from "@/lib/utils";
 import {
+  useChangePasswordMutation,
   useGetConnectStatusQuery,
   useGetUserQuery,
   useSetProfileVisibilityMutation,
@@ -278,13 +279,15 @@ export default function SettingsView() {
     setPrefsSaved(false);
   }, [section]);
 
-  /* Password: validated client-side; no change-password API exists yet. */
+  /* Password: POST /auth/reset-password (signs out other sessions). */
   const [pw, setPw] = useState({ current: "", next: "", confirm: "" });
   const [pwNotice, setPwNotice] = useState<{
-    tone: "bad" | "warn";
+    tone: "bad" | "good";
     text: string;
   } | null>(null);
-  const updatePassword = () => {
+  const [changePassword, { isLoading: changingPw }] =
+    useChangePasswordMutation();
+  const updatePassword = async () => {
     if (!pw.current || !pw.next || !pw.confirm) {
       setPwNotice({ tone: "bad", text: "Fill in all three password fields." });
       return;
@@ -307,10 +310,24 @@ export default function SettingsView() {
       });
       return;
     }
-    setPwNotice({
-      tone: "warn",
-      text: "Password changes aren't available yet. Contact support to reset your password.",
-    });
+    try {
+      await changePassword({
+        oldPassword: pw.current,
+        newPassword: pw.next,
+      }).unwrap();
+      setPw({ current: "", next: "", confirm: "" });
+      setPwNotice({
+        tone: "good",
+        text: "Password updated. Other devices have been signed out.",
+      });
+    } catch (err: unknown) {
+      setPwNotice({
+        tone: "bad",
+        text: getErrorMessage(err, {
+          fallbackMessage: "Couldn't update password. Please try again.",
+        }),
+      });
+    }
   };
 
   const timezone = browserTimezone();
@@ -472,12 +489,12 @@ export default function SettingsView() {
                 </Micro>
                 {pwNotice ? (
                   <p
-                    role="alert"
+                    role={pwNotice.tone === "bad" ? "alert" : "status"}
                     className={cn(
                       "text-xs font-semibold",
                       pwNotice.tone === "bad"
                         ? "text-studio-live"
-                        : "text-studio-warn"
+                        : "text-studio-good"
                     )}
                   >
                     {pwNotice.text}
@@ -487,8 +504,9 @@ export default function SettingsView() {
                   variant="primary"
                   className="w-max"
                   onClick={updatePassword}
+                  disabled={changingPw}
                 >
-                  Update password
+                  {changingPw ? "Updating…" : "Update password"}
                 </GlassButton>
               </div>
             </SectionCard>

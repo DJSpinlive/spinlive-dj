@@ -33,6 +33,24 @@ export interface ResendVerificationRequest {
   email: string;
 }
 
+/** POST /auth/forgot-password/request — emails a 6-digit reset code */
+export interface ForgotPasswordRequest {
+  email: string;
+}
+
+/** POST /auth/forgot-password/confirm */
+export interface ForgotPasswordConfirmRequest {
+  email: string;
+  code: string;
+  new_password: string;
+}
+
+/** POST /auth/reset-password — logged-in change; signs out other sessions */
+export interface ChangePasswordRequest {
+  oldPassword: string;
+  newPassword: string;
+}
+
 export interface LoginUserRequest {
   email: string; // must be a valid email
   password: string; // must be at least 8 characters
