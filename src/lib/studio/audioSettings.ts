@@ -51,6 +51,68 @@ export function readAudioPrefs(): AudioPrefs {
   }
 }
 
+/** Input device saved in Settings › Audio (or picked on Go Live); "" = none. */
+export function readSavedInputId(): string {
+  if (typeof window === "undefined") return "";
+  try {
+    const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
+    const id = raw
+      ? (JSON.parse(raw) as { audio?: { inputId?: unknown } }).audio?.inputId
+      : undefined;
+    return typeof id === "string" ? id : "";
+  } catch {
+    return "";
+  }
+}
+
+/** Remember the input so Settings and Go Live always agree. */
+export function saveInputId(deviceId: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
+    const settings = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+    const audio =
+      settings.audio && typeof settings.audio === "object"
+        ? (settings.audio as Record<string, unknown>)
+        : {};
+    window.localStorage.setItem(
+      SETTINGS_STORAGE_KEY,
+      JSON.stringify({ ...settings, audio: { ...audio, inputId: deviceId } })
+    );
+  } catch {
+    // Storage blocked (private window) — the choice lasts for this session.
+  }
+}
+
+/* Names DJ controllers, mixers, interfaces and virtual cables report. */
+const DJ_GEAR =
+  /\b(ddj|xdj|djm|pioneer|alphatheta|rane|traktor|kontrol|native instruments|serato|denon|prime ?(2|4|go)|numark|mixtrack|reloop|allen ?& ?heath|xone|hercules|roland|mixer|audio interface|usb audio|usb codec|focusrite|scarlett|behringer|umc|presonus|motu|audient|steinberg|m-?audio|tascam|yamaha|mackie|blackhole|loopback|soundflower|vb-?audio|voicemeeter|cable output|rekordbox|virtual dj|virtualdj)\b/i;
+/* Inputs that are almost never the DJ's mix. */
+const NOT_DJ_GEAR =
+  /\b(webcam|camera|facetime|airpods|headset|hands-?free|bluetooth|built-?in|macbook|internal|microphone array|iphone|continuity)\b/i;
+
+/**
+ * Best guess at the DJ's mixer/interface from the browser's input list, used
+ * only when the DJ has not chosen an input. Undefined when nothing looks like
+ * DJ gear, so the browser default stays.
+ */
+export function pickDjInput(
+  inputs: MediaDeviceInfo[]
+): MediaDeviceInfo | undefined {
+  return inputs.find(
+    (d) =>
+      d.deviceId !== "default" &&
+      d.deviceId !== "communications" &&
+      DJ_GEAR.test(d.label) &&
+      !NOT_DJ_GEAR.test(d.label)
+  );
+}
+
+/** Below this RMS (≈ -40 dBFS) the input is treated as silent. */
+export const SILENCE_RMS = 0.01;
+/** How long the input must stay silent before warning the DJ. */
+export const SILENCE_WARN_MS = 5000;
+
 /** getUserMedia audio constraints for the chosen mode and device. */
 export function audioConstraints(
   prefs: AudioPrefs,
