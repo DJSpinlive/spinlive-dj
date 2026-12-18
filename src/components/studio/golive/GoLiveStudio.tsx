@@ -2,6 +2,7 @@
 
 import {
   Activity,
+  AlertTriangle,
   Check,
   Eye,
   GripVertical,
@@ -410,6 +411,8 @@ export default function GoLiveStudio() {
     micOn,
     camOn,
     audioLevel,
+    noSignal,
+    autoPickedMic,
     requestMedia,
     toggleMic,
     toggleCam,
@@ -434,6 +437,16 @@ export default function GoLiveStudio() {
   } = useStreamSession();
 
   const videoRef = useRef<SinkableVideo>(null);
+  const micSelectRef = useRef<HTMLSelectElement>(null);
+  const currentMicLabel =
+    mics.find((d) => d.deviceId === micId)?.label || "your current input";
+  const focusMicPicker = () => {
+    micSelectRef.current?.scrollIntoView({
+      behavior: "smooth",
+      block: "center",
+    });
+    micSelectRef.current?.focus();
+  };
   const dragIndex = useRef<number | null>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
   const [chatInput, setChatInput] = useState("");
@@ -654,6 +667,30 @@ export default function GoLiveStudio() {
                     : "GO LIVE"}
             </button>
           </div>
+          {permission === "granted" && micOn && noSignal ? (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center gap-3 border-t border-studio-warn/30 bg-studio-warn/10 px-4 py-3"
+            >
+              <AlertTriangle size={16} className="flex-none text-studio-warn" />
+              <div className="min-w-0 flex-1 text-[12.5px]">
+                <div className="font-bold text-studio-warn">
+                  We&apos;re not hearing anything from {currentMicLabel}
+                </div>
+                <div className="text-studio-ink2">
+                  Play a track. If the meter doesn&apos;t move, choose your
+                  mixer or audio interface as the microphone input.
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={focusMicPicker}
+                className="rounded-lg bg-studio-warn px-3 py-1.5 text-[12px] font-bold text-[#1a1203] hover:opacity-90"
+              >
+                Choose input
+              </button>
+            </div>
+          ) : null}
         </SectionCard>
 
         {/* Devices */}
@@ -673,6 +710,7 @@ export default function GoLiveStudio() {
             <Field id="dev-mic" label="Microphone (input)">
               <select
                 id="dev-mic"
+                ref={micSelectRef}
                 className={inputCls}
                 value={micId}
                 disabled={permission !== "granted"}
@@ -688,6 +726,16 @@ export default function GoLiveStudio() {
                   ))
                 )}
               </select>
+              {autoPickedMic ? (
+                <span className="text-[11px] text-studio-good">
+                  Detected DJ gear: using {autoPickedMic}. Pick another input if
+                  that&apos;s wrong; your choice is remembered.
+                </span>
+              ) : permission === "granted" ? (
+                <span className="text-[11px] text-studio-ink3">
+                  Pick your mixer or audio interface. Your choice is remembered.
+                </span>
+              ) : null}
             </Field>
             <Field id="dev-cam" label="Camera (input)">
               <select
