@@ -26,6 +26,10 @@ export interface BrowserBroadcast {
   room: Room;
   /** Swap what's being sent (e.g. after a device change). */
   publishStream: (_stream: MediaStream) => Promise<void>;
+  /** Change the stream volume live (0-100, 50 = unchanged). */
+  setGain: (_gain: number) => void;
+  /** Switch the loudness chain on/off live. */
+  setLoudness: (_on: boolean) => void;
   /**
    * Outbound bitrate across all published tracks, from WebRTC sender stats.
    * Delta-based — the first call primes the counter and returns null.
@@ -161,6 +165,8 @@ export async function startBrowserBroadcast({
   return {
     room,
     publishStream,
+    setGain: (gain) => processed?.setGain(gain),
+    setLoudness: (on) => processed?.setLoudness(on),
     getBitrateKbps,
     close: async () => {
       await room.disconnect();

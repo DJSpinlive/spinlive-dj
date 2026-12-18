@@ -65,6 +65,27 @@ export function readSavedInputId(): string {
   }
 }
 
+/** Save volume/loudness changed on Go Live so Settings shows the same. */
+export function saveAudioPrefs(
+  patch: Partial<Pick<AudioPrefs, "gain" | "loudness">>
+): void {
+  if (typeof window === "undefined") return;
+  try {
+    const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
+    const settings = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+    const audio =
+      settings.audio && typeof settings.audio === "object"
+        ? (settings.audio as Record<string, unknown>)
+        : {};
+    window.localStorage.setItem(
+      SETTINGS_STORAGE_KEY,
+      JSON.stringify({ ...settings, audio: { ...audio, ...patch } })
+    );
+  } catch {
+    // Storage blocked — the change still applies to this session.
+  }
+}
+
 /** Remember the input so Settings and Go Live always agree. */
 export function saveInputId(deviceId: string): void {
   if (typeof window === "undefined") return;
@@ -156,13 +177,29 @@ export function audioPublishOptions(prefs: AudioPrefs): TrackPublishOptions {
 
 export interface ProcessedAudio {
   track: MediaStreamTrack;
+  /** Change the stream volume live (0-100, 50 = unchanged). */
+  setGain: (_gain: number) => void;
+  /** Switch the loudness chain on/off live (music mode only). */
+  setLoudness: (_on: boolean) => void;
   dispose: () => void;
 }
+
+/** 0-100 slider → linear gain over -12 dB … +12 dB. */
+export function gainToLinear(gain: number): number {
+  return 10 ** ((((gain - 50) / 50) * 12) / 20);
+}
+
+/** Make-up gain after the bus compressor. Kept modest: DJ mixers and
+ *  mastered tracks are already hot, and more boost pushes into the limiter. */
+const MAKEUP_DB = 3;
+/** Limiter threshold; leaves headroom for the AAC re-encode fans hear. */
+const LIMITER_DB = -3;
 
 /**
  * Gain → (compressor → makeup → limiter) running in Web Audio.
  * Returns a new track to publish; the raw capture track keeps driving it, so
  * muting the raw track (track.enabled = false) still mutes the stream.
+ * Volume and the loudness chain can be changed live, mid-stream.
  * Returns null when Web Audio is unavailable — publish the raw track then.
  */
 export function processAudio(
@@ -185,11 +222,17 @@ export function processAudio(
   out.channelCountMode = "explicit";
 
   const input = ctx.createGain();
-  input.gain.value = 10 ** ((((prefs.gain - 50) / 50) * 12) / 20);
+  input.gain.value = gainToLinear(prefs.gain);
   source.connect(input);
 
-  let last: AudioNode = input;
-  if (stereo && prefs.loudness) {
+  // Two parallel paths, crossfaded so loudness can be toggled without
+  // rebuilding the graph (which would glitch the live stream).
+  const dry = ctx.createGain();
+  const wet = ctx.createGain();
+  input.connect(dry);
+  dry.connect(out);
+
+  if (stereo) {
     // Gentle bus compression to even out the mix…
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -24;
@@ -197,22 +240,31 @@ export function processAudio(
     comp.ratio.value = 3;
     comp.attack.value = 0.01;
     comp.release.value = 0.25;
-    // …make it louder…
+    // …make it a little louder…
     const makeup = ctx.createGain();
-    makeup.gain.value = 10 ** (6 / 20);
+    makeup.gain.value = 10 ** (MAKEUP_DB / 20);
     // …and stop peaks from clipping.
     const limiter = ctx.createDynamicsCompressor();
-    limiter.threshold.value = -2;
+    limiter.threshold.value = LIMITER_DB;
     limiter.knee.value = 0;
     limiter.ratio.value = 20;
-    limiter.attack.value = 0.002;
+    limiter.attack.value = 0.001;
     limiter.release.value = 0.1;
-    last.connect(comp);
+    input.connect(comp);
     comp.connect(makeup);
     makeup.connect(limiter);
-    last = limiter;
+    limiter.connect(wet);
+    wet.connect(out);
   }
-  last.connect(out);
+
+  const applyLoudness = (on: boolean) => {
+    const useWet = stereo && on;
+    const t = ctx.currentTime;
+    dry.gain.setTargetAtTime(useWet ? 0 : 1, t, 0.05);
+    wet.gain.setTargetAtTime(useWet ? 1 : 0, t, 0.05);
+  };
+  dry.gain.value = stereo && prefs.loudness ? 0 : 1;
+  wet.gain.value = stereo && prefs.loudness ? 1 : 0;
 
   // Created inside a user gesture (Go Live / device switch), but resume in
   // case the browser started it suspended.
@@ -221,6 +273,9 @@ export function processAudio(
   const [track] = out.stream.getAudioTracks();
   return {
     track,
+    setGain: (gain) =>
+      input.gain.setTargetAtTime(gainToLinear(gain), ctx.currentTime, 0.05),
+    setLoudness: applyLoudness,
     dispose: () => {
       track.stop();
       source.disconnect();
