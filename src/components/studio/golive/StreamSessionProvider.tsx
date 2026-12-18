@@ -658,6 +658,14 @@ export function StreamSessionProvider({ children }: { children: ReactNode }) {
       // Browser broadcast (WebRTC) — needs the DJ publish token and captured
       // devices; otherwise the DJ pushes via OBS using the RTMP ingest.
       const publishToken = getPublishToken(credentials);
+      // A device can end between streams (unplugged, OS took the camera):
+      // reopen the same devices before publishing.
+      if (
+        publishToken &&
+        mediaRef.current?.getTracks().some((t) => t.readyState === "ended")
+      ) {
+        await requestMedia(micId || undefined, camId || undefined);
+      }
       if (publishToken && mediaRef.current) {
         try {
           const pub = await startBrowserBroadcast({
@@ -721,6 +729,9 @@ export function StreamSessionProvider({ children }: { children: ReactNode }) {
     closeChat,
     notify,
     onFrame,
+    requestMedia,
+    micId,
+    camId,
   ]);
 
   /* ---------- DJ actions over the socket ---------- */
