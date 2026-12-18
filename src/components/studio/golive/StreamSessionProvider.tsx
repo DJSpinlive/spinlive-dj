@@ -22,6 +22,7 @@ import {
   pickDjInput,
   readAudioPrefs,
   readSavedInputId,
+  saveAudioPrefs,
   saveInputId,
   SILENCE_RMS,
   SILENCE_WARN_MS,
@@ -123,6 +124,12 @@ export interface StreamSessionValue {
   noSignal: boolean;
   /** Label of the input chosen automatically because it looks like DJ gear. */
   autoPickedMic: string | null;
+  /** Stream volume 0-100 (50 = unchanged); applies live while broadcasting. */
+  streamGain: number;
+  setStreamGain: (_gain: number) => void;
+  /** Loudness chain (compressor + limiter); applies live while broadcasting. */
+  loudness: boolean;
+  setLoudness: (_on: boolean) => void;
   requestMedia: (_micId?: string, _camId?: string) => Promise<void>;
   toggleMic: () => void;
   toggleCam: () => void;
@@ -201,6 +208,12 @@ export function StreamSessionProvider({ children }: { children: ReactNode }) {
   const [audioLevel, setAudioLevel] = useState(0);
   const [noSignal, setNoSignal] = useState(false);
   const [autoPickedMic, setAutoPickedMic] = useState<string | null>(null);
+  const [streamGain, setStreamGainState] = useState(
+    () => readAudioPrefs().gain
+  );
+  const [loudness, setLoudnessState] = useState(
+    () => readAudioPrefs().loudness
+  );
   const mediaRef = useRef<MediaStream | null>(null);
 
   /* ---------- browser A/V publishing (WebRTC via LiveKit) ---------- */
@@ -454,6 +467,19 @@ export function StreamSessionProvider({ children }: { children: ReactNode }) {
       ctx.close().catch(() => undefined);
     };
   }, [mediaStream]);
+
+  const setStreamGain = useCallback((gain: number) => {
+    const next = Math.min(100, Math.max(0, Math.round(gain)));
+    setStreamGainState(next);
+    saveAudioPrefs({ gain: next });
+    publisherRef.current?.setGain(next);
+  }, []);
+
+  const setLoudness = useCallback((on: boolean) => {
+    setLoudnessState(on);
+    saveAudioPrefs({ loudness: on });
+    publisherRef.current?.setLoudness(on);
+  }, []);
 
   const toggleMic = useCallback(() => {
     setMicOn((prev) => {
@@ -791,6 +817,10 @@ export function StreamSessionProvider({ children }: { children: ReactNode }) {
       audioLevel,
       noSignal,
       autoPickedMic,
+      streamGain,
+      setStreamGain,
+      loudness,
+      setLoudness,
       requestMedia,
       toggleMic,
       toggleCam,
@@ -842,6 +872,10 @@ export function StreamSessionProvider({ children }: { children: ReactNode }) {
       audioLevel,
       noSignal,
       autoPickedMic,
+      streamGain,
+      setStreamGain,
+      loudness,
+      setLoudness,
       requestMedia,
       toggleMic,
       toggleCam,

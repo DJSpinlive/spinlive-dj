@@ -413,6 +413,10 @@ export default function GoLiveStudio() {
     audioLevel,
     noSignal,
     autoPickedMic,
+    streamGain,
+    setStreamGain,
+    loudness,
+    setLoudness,
     requestMedia,
     toggleMic,
     toggleCam,
@@ -452,12 +456,14 @@ export default function GoLiveStudio() {
   const [chatInput, setChatInput] = useState("");
   const [tab, setTab] = useState<RailTab>("requests");
 
-  /* attach camera stream to the preview element */
+  /* attach camera stream to the preview element — re-run when the camera is
+     turned back on, because hiding the camera unmounts the <video>. */
   useEffect(() => {
-    if (videoRef.current && mediaStream) {
-      videoRef.current.srcObject = mediaStream;
+    const el = videoRef.current;
+    if (el && mediaStream && el.srcObject !== mediaStream) {
+      el.srcObject = mediaStream;
     }
-  }, [mediaStream]);
+  }, [mediaStream, camOn, permission]);
 
   /* route preview audio to the selected output device where supported */
   useEffect(() => {
@@ -646,6 +652,45 @@ export default function GoLiveStudio() {
             >
               {camOn ? <Video size={18} /> : <VideoOff size={18} />}
             </ControlButton>
+
+            <div className="ml-2 flex items-center gap-2 max-md:hidden">
+              <span className="text-[11.5px] font-bold text-studio-ink2">
+                Stream volume
+              </span>
+              <input
+                id="stream-volume"
+                aria-label="Stream volume"
+                type="range"
+                min={0}
+                max={100}
+                step={1}
+                value={streamGain}
+                onChange={(e) => setStreamGain(Number(e.target.value))}
+                onDoubleClick={() => setStreamGain(50)}
+                className="w-28 accent-studio-violet"
+                aria-valuetext={`${(((streamGain - 50) / 50) * 12).toFixed(1)} dB`}
+                title="Changes what fans hear, live. Double-click to reset."
+              />
+              <span className="w-12 text-right text-[11.5px] tabular-nums text-studio-ink2">
+                {streamGain === 50
+                  ? "0 dB"
+                  : `${streamGain > 50 ? "+" : ""}${(((streamGain - 50) / 50) * 12).toFixed(1)} dB`}
+              </span>
+              <button
+                type="button"
+                onClick={() => setLoudness(!loudness)}
+                aria-pressed={loudness}
+                title="Compressor and limiter: evens out the mix and stops peaks clipping. Turn off if your mixer already does this."
+                className={cn(
+                  "rounded-lg border px-2.5 py-1 text-[11.5px] font-bold transition",
+                  loudness
+                    ? "border-studio-violet/50 bg-studio-violet/15 text-studio-ink"
+                    : "border-studio-line text-studio-ink2 hover:text-studio-ink"
+                )}
+              >
+                Loudness {loudness ? "on" : "off"}
+              </button>
+            </div>
 
             <button
               type="button"
