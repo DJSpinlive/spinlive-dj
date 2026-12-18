@@ -2,6 +2,7 @@
 
 import {
   Activity,
+  AlertTriangle,
   Check,
   Eye,
   GripVertical,
@@ -410,6 +411,12 @@ export default function GoLiveStudio() {
     micOn,
     camOn,
     audioLevel,
+    noSignal,
+    autoPickedMic,
+    streamGain,
+    setStreamGain,
+    loudness,
+    setLoudness,
     requestMedia,
     toggleMic,
     toggleCam,
@@ -434,17 +441,29 @@ export default function GoLiveStudio() {
   } = useStreamSession();
 
   const videoRef = useRef<SinkableVideo>(null);
+  const micSelectRef = useRef<HTMLSelectElement>(null);
+  const currentMicLabel =
+    mics.find((d) => d.deviceId === micId)?.label || "your current input";
+  const focusMicPicker = () => {
+    micSelectRef.current?.scrollIntoView({
+      behavior: "smooth",
+      block: "center",
+    });
+    micSelectRef.current?.focus();
+  };
   const dragIndex = useRef<number | null>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
   const [chatInput, setChatInput] = useState("");
   const [tab, setTab] = useState<RailTab>("requests");
 
-  /* attach camera stream to the preview element */
+  /* attach camera stream to the preview element — re-run when the camera is
+     turned back on, because hiding the camera unmounts the <video>. */
   useEffect(() => {
-    if (videoRef.current && mediaStream) {
-      videoRef.current.srcObject = mediaStream;
+    const el = videoRef.current;
+    if (el && mediaStream && el.srcObject !== mediaStream) {
+      el.srcObject = mediaStream;
     }
-  }, [mediaStream]);
+  }, [mediaStream, camOn, permission]);
 
   /* route preview audio to the selected output device where supported */
   useEffect(() => {
@@ -634,6 +653,45 @@ export default function GoLiveStudio() {
               {camOn ? <Video size={18} /> : <VideoOff size={18} />}
             </ControlButton>
 
+            <div className="ml-2 flex items-center gap-2 max-md:hidden">
+              <span className="text-[11.5px] font-bold text-studio-ink2">
+                Stream volume
+              </span>
+              <input
+                id="stream-volume"
+                aria-label="Stream volume"
+                type="range"
+                min={0}
+                max={100}
+                step={1}
+                value={streamGain}
+                onChange={(e) => setStreamGain(Number(e.target.value))}
+                onDoubleClick={() => setStreamGain(50)}
+                className="w-28 accent-studio-violet"
+                aria-valuetext={`${(((streamGain - 50) / 50) * 12).toFixed(1)} dB`}
+                title="Changes what fans hear, live. Double-click to reset."
+              />
+              <span className="w-12 text-right text-[11.5px] tabular-nums text-studio-ink2">
+                {streamGain === 50
+                  ? "0 dB"
+                  : `${streamGain > 50 ? "+" : ""}${(((streamGain - 50) / 50) * 12).toFixed(1)} dB`}
+              </span>
+              <button
+                type="button"
+                onClick={() => setLoudness(!loudness)}
+                aria-pressed={loudness}
+                title="Compressor and limiter: evens out the mix and stops peaks clipping. Turn off if your mixer already does this."
+                className={cn(
+                  "rounded-lg border px-2.5 py-1 text-[11.5px] font-bold transition",
+                  loudness
+                    ? "border-studio-violet/50 bg-studio-violet/15 text-studio-ink"
+                    : "border-studio-line text-studio-ink2 hover:text-studio-ink"
+                )}
+              >
+                Loudness {loudness ? "on" : "off"}
+              </button>
+            </div>
+
             <button
               type="button"
               onClick={toggleLive}
@@ -654,6 +712,30 @@ export default function GoLiveStudio() {
                     : "GO LIVE"}
             </button>
           </div>
+          {permission === "granted" && micOn && noSignal ? (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center gap-3 border-t border-studio-warn/30 bg-studio-warn/10 px-4 py-3"
+            >
+              <AlertTriangle size={16} className="flex-none text-studio-warn" />
+              <div className="min-w-0 flex-1 text-[12.5px]">
+                <div className="font-bold text-studio-warn">
+                  We&apos;re not hearing anything from {currentMicLabel}
+                </div>
+                <div className="text-studio-ink2">
+                  Play a track. If the meter doesn&apos;t move, choose your
+                  mixer or audio interface as the microphone input.
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={focusMicPicker}
+                className="rounded-lg bg-studio-warn px-3 py-1.5 text-[12px] font-bold text-[#1a1203] hover:opacity-90"
+              >
+                Choose input
+              </button>
+            </div>
+          ) : null}
         </SectionCard>
 
         {/* Devices */}
@@ -673,6 +755,7 @@ export default function GoLiveStudio() {
             <Field id="dev-mic" label="Microphone (input)">
               <select
                 id="dev-mic"
+                ref={micSelectRef}
                 className={inputCls}
                 value={micId}
                 disabled={permission !== "granted"}
@@ -688,6 +771,16 @@ export default function GoLiveStudio() {
                   ))
                 )}
               </select>
+              {autoPickedMic ? (
+                <span className="text-[11px] text-studio-good">
+                  Detected DJ gear: using {autoPickedMic}. Pick another input if
+                  that&apos;s wrong; your choice is remembered.
+                </span>
+              ) : permission === "granted" ? (
+                <span className="text-[11px] text-studio-ink3">
+                  Pick your mixer or audio interface. Your choice is remembered.
+                </span>
+              ) : null}
             </Field>
             <Field id="dev-cam" label="Camera (input)">
               <select

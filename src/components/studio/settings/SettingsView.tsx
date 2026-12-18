@@ -3,6 +3,7 @@
 import { Loader2 } from "lucide-react";
 import { ReactNode, useEffect, useState } from "react";
 
+import { useStreamSession } from "@/components/studio/golive/StreamSessionProvider";
 import NotificationPrefsCard from "@/components/studio/settings/NotificationPrefsCard";
 import {
   CardTitle,
@@ -250,6 +251,8 @@ export default function SettingsView() {
     audio: { ...DEFAULT_PREFS.audio, ...storedPrefs?.audio },
   };
   const [prefsSaved, setPrefsSaved] = useState(false);
+  // Volume and loudness also apply live to a stream that is already going.
+  const { setStreamGain, setLoudness } = useStreamSession();
   const updatePrefs = <K extends keyof Prefs>(
     key: K,
     patch: Partial<Prefs[K]>
@@ -733,9 +736,10 @@ export default function SettingsView() {
                   min={0}
                   max={100}
                   value={gain}
-                  onChange={(e) =>
-                    updatePrefs("audio", { gain: Number(e.target.value) })
-                  }
+                  onChange={(e) => {
+                    updatePrefs("audio", { gain: Number(e.target.value) });
+                    setStreamGain(Number(e.target.value));
+                  }}
                   className="w-full accent-studio-violet"
                   aria-label="Input gain"
                 />
@@ -743,11 +747,14 @@ export default function SettingsView() {
               {prefs.audio.mode === "music" ? (
                 <SettingRow
                   title="Loudness boost"
-                  detail="Compressor and limiter so your stream is as loud and even as TikTok or IG Live"
+                  detail="Compressor and limiter so your stream sounds loud and even without clipping. Also on the Go Live screen, and changes apply mid-stream."
                 >
                   <Toggle
                     checked={prefs.audio.loudness}
-                    onChange={(v) => updatePrefs("audio", { loudness: v })}
+                    onChange={(v) => {
+                      updatePrefs("audio", { loudness: v });
+                      setLoudness(v);
+                    }}
                     label="Loudness boost"
                   />
                 </SettingRow>

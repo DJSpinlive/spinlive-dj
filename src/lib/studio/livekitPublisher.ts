@@ -26,6 +26,10 @@ export interface BrowserBroadcast {
   room: Room;
   /** Swap what's being sent (e.g. after a device change). */
   publishStream: (_stream: MediaStream) => Promise<void>;
+  /** Change the stream volume live (0-100, 50 = unchanged). */
+  setGain: (_gain: number) => void;
+  /** Switch the loudness chain on/off live. */
+  setLoudness: (_on: boolean) => void;
   /**
    * Outbound bitrate across all published tracks, from WebRTC sender stats.
    * Delta-based — the first call primes the counter and returns null.
@@ -58,7 +62,10 @@ export async function startBrowserBroadcast({
   /** Uplink quality of the local participant: excellent | good | poor | lost. */
   onQuality?: (_quality: ConnectionQuality) => void;
 }): Promise<BrowserBroadcast> {
-  const room = new Room();
+  // The camera/mic tracks belong to the Go Live screen, not to this room:
+  // never stop them on unpublish or disconnect, or the next go-live (and the
+  // DJ's preview) gets dead tracks.
+  const room = new Room({ stopLocalTrackOnUnpublish: false });
   room
     .on(RoomEvent.Reconnecting, () => onState?.("reconnecting"))
     .on(RoomEvent.Reconnected, () => onState?.("publishing"))
@@ -161,9 +168,11 @@ export async function startBrowserBroadcast({
   return {
     room,
     publishStream,
+    setGain: (gain) => processed?.setGain(gain),
+    setLoudness: (on) => processed?.setLoudness(on),
     getBitrateKbps,
     close: async () => {
-      await room.disconnect();
+      await room.disconnect(false);
       processed?.dispose();
       processed = null;
     },

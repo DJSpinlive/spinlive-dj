@@ -17,7 +17,16 @@ import {
   useState,
 } from "react";
 
-import { audioConstraints, readAudioPrefs } from "@/lib/studio/audioSettings";
+import {
+  audioConstraints,
+  pickDjInput,
+  readAudioPrefs,
+  readSavedInputId,
+  saveAudioPrefs,
+  saveInputId,
+  SILENCE_RMS,
+  SILENCE_WARN_MS,
+} from "@/lib/studio/audioSettings";
 import { ChatConnection, openChatSocket } from "@/lib/studio/chatSocket";
 import {
   BroadcastState,
@@ -111,6 +120,16 @@ export interface StreamSessionValue {
   micOn: boolean;
   camOn: boolean;
   audioLevel: number;
+  /** True when the selected input has been silent for a few seconds. */
+  noSignal: boolean;
+  /** Label of the input chosen automatically because it looks like DJ gear. */
+  autoPickedMic: string | null;
+  /** Stream volume 0-100 (50 = unchanged); applies live while broadcasting. */
+  streamGain: number;
+  setStreamGain: (_gain: number) => void;
+  /** Loudness chain (compressor + limiter); applies live while broadcasting. */
+  loudness: boolean;
+  setLoudness: (_on: boolean) => void;
   requestMedia: (_micId?: string, _camId?: string) => Promise<void>;
   toggleMic: () => void;
   toggleCam: () => void;
@@ -187,6 +206,14 @@ export function StreamSessionProvider({ children }: { children: ReactNode }) {
   const [micOn, setMicOn] = useState(true);
   const [camOn, setCamOn] = useState(true);
   const [audioLevel, setAudioLevel] = useState(0);
+  const [noSignal, setNoSignal] = useState(false);
+  const [autoPickedMic, setAutoPickedMic] = useState<string | null>(null);
+  const [streamGain, setStreamGainState] = useState(
+    () => readAudioPrefs().gain
+  );
+  const [loudness, setLoudnessState] = useState(
+    () => readAudioPrefs().loudness
+  );
   const mediaRef = useRef<MediaStream | null>(null);
 
   /* ---------- browser A/V publishing (WebRTC via LiveKit) ---------- */
@@ -297,28 +324,82 @@ export function StreamSessionProvider({ children }: { children: ReactNode }) {
 
   const refreshDeviceLists = useCallback(async () => {
     const devices = await navigator.mediaDevices.enumerateDevices();
-    setMics(devices.filter((d) => d.kind === "audioinput"));
+    const inputs = devices.filter((d) => d.kind === "audioinput");
+    setMics(inputs);
     setCams(devices.filter((d) => d.kind === "videoinput"));
     setSpeakers(devices.filter((d) => d.kind === "audiooutput"));
+    return inputs;
   }, []);
 
+  /** getUserMedia with the camera when possible, audio only otherwise. */
+  const capture = async (
+    audio: MediaTrackConstraints,
+    video: MediaTrackConstraints | boolean
+  ): Promise<MediaStream> => {
+    try {
+      return await navigator.mediaDevices.getUserMedia({ audio, video });
+    } catch (err) {
+      // A saved input that is unplugged must not look like "no camera".
+      if ((err as DOMException)?.name === "OverconstrainedError") throw err;
+      // No camera (or camera blocked) — fall back to audio only.
+      return navigator.mediaDevices.getUserMedia({ audio });
+    }
+  };
+
+  /**
+   * Which input to capture:
+   * 1. the one the DJ just picked on Go Live (also saved to Settings);
+   * 2. the one saved in Settings › Audio;
+   * 3. otherwise the browser default, then — once device names are known —
+   *    switch to an input that looks like a DJ mixer/interface, if any.
+   */
   const requestMedia = useCallback(
     async (nextMicId?: string, nextCamId?: string) => {
       setPermission((p) => (p === "granted" ? p : "requesting"));
+      const prefs = readAudioPrefs();
+      if (nextMicId) {
+        saveInputId(nextMicId);
+        setAutoPickedMic(null);
+      }
+      const wantedMic = nextMicId || readSavedInputId();
       // Music mode (default) turns off the browser's voice-call filters and
       // asks for 48 kHz stereo — see lib/studio/audioSettings.ts.
-      const audio = audioConstraints(readAudioPrefs(), nextMicId);
       const video: MediaTrackConstraints | boolean = nextCamId
         ? { deviceId: { exact: nextCamId } }
         : true;
       try {
         let stream: MediaStream;
         try {
-          stream = await navigator.mediaDevices.getUserMedia({ audio, video });
-        } catch {
-          // No camera (or camera blocked) — fall back to audio only.
-          stream = await navigator.mediaDevices.getUserMedia({ audio });
+          stream = await capture(
+            audioConstraints(prefs, wantedMic || undefined),
+            video
+          );
+        } catch (err) {
+          if (!wantedMic) throw err;
+          // Saved input is gone (unplugged/renamed) — use the default.
+          stream = await capture(audioConstraints(prefs), video);
         }
+
+        const inputs = await refreshDeviceLists();
+        const current =
+          stream.getAudioTracks()[0]?.getSettings().deviceId ?? "";
+        if (!wantedMic) {
+          const gear = pickDjInput(inputs);
+          if (gear && gear.deviceId !== current) {
+            try {
+              const withGear = await capture(
+                audioConstraints(prefs, gear.deviceId),
+                nextCamId ? video : stream.getVideoTracks().length > 0
+              );
+              stream.getTracks().forEach((t) => t.stop());
+              stream = withGear;
+              setAutoPickedMic(gear.label);
+            } catch {
+              // Keep the default input if the gear can't be opened.
+            }
+          }
+        }
+
         stopTracks();
         mediaRef.current = stream;
         setMediaStream(stream);
@@ -326,7 +407,6 @@ export function StreamSessionProvider({ children }: { children: ReactNode }) {
         setMicId(stream.getAudioTracks()[0]?.getSettings().deviceId ?? "");
         setCamId(stream.getVideoTracks()[0]?.getSettings().deviceId ?? "");
         setCamOn(stream.getVideoTracks().length > 0);
-        await refreshDeviceLists();
         // Broadcasting from the browser? Swap the published tracks too.
         if (publisherRef.current) {
           await publisherRef.current.publishStream(stream).catch(() => {
@@ -353,6 +433,7 @@ export function StreamSessionProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!mediaStream || mediaStream.getAudioTracks().length === 0) {
       setAudioLevel(0);
+      setNoSignal(false);
       return undefined;
     }
     const AudioCtx =
@@ -365,6 +446,8 @@ export function StreamSessionProvider({ children }: { children: ReactNode }) {
     analyser.fftSize = 512;
     source.connect(analyser);
     const buf = new Uint8Array(analyser.frequencyBinCount);
+    let lastHeard = Date.now();
+    setNoSignal(false);
     const id = setInterval(() => {
       analyser.getByteTimeDomainData(buf);
       let sum = 0;
@@ -374,6 +457,9 @@ export function StreamSessionProvider({ children }: { children: ReactNode }) {
       }
       const rms = Math.sqrt(sum / buf.length);
       setAudioLevel(Math.min(10, Math.round(rms * 32)));
+      const now = Date.now();
+      if (rms >= SILENCE_RMS) lastHeard = now;
+      setNoSignal(now - lastHeard >= SILENCE_WARN_MS);
     }, 130);
     return () => {
       clearInterval(id);
@@ -381,6 +467,19 @@ export function StreamSessionProvider({ children }: { children: ReactNode }) {
       ctx.close().catch(() => undefined);
     };
   }, [mediaStream]);
+
+  const setStreamGain = useCallback((gain: number) => {
+    const next = Math.min(100, Math.max(0, Math.round(gain)));
+    setStreamGainState(next);
+    saveAudioPrefs({ gain: next });
+    publisherRef.current?.setGain(next);
+  }, []);
+
+  const setLoudness = useCallback((on: boolean) => {
+    setLoudnessState(on);
+    saveAudioPrefs({ loudness: on });
+    publisherRef.current?.setLoudness(on);
+  }, []);
 
   const toggleMic = useCallback(() => {
     setMicOn((prev) => {
@@ -559,6 +658,14 @@ export function StreamSessionProvider({ children }: { children: ReactNode }) {
       // Browser broadcast (WebRTC) — needs the DJ publish token and captured
       // devices; otherwise the DJ pushes via OBS using the RTMP ingest.
       const publishToken = getPublishToken(credentials);
+      // A device can end between streams (unplugged, OS took the camera):
+      // reopen the same devices before publishing.
+      if (
+        publishToken &&
+        mediaRef.current?.getTracks().some((t) => t.readyState === "ended")
+      ) {
+        await requestMedia(micId || undefined, camId || undefined);
+      }
       if (publishToken && mediaRef.current) {
         try {
           const pub = await startBrowserBroadcast({
@@ -622,6 +729,9 @@ export function StreamSessionProvider({ children }: { children: ReactNode }) {
     closeChat,
     notify,
     onFrame,
+    requestMedia,
+    micId,
+    camId,
   ]);
 
   /* ---------- DJ actions over the socket ---------- */
@@ -716,6 +826,12 @@ export function StreamSessionProvider({ children }: { children: ReactNode }) {
       micOn,
       camOn,
       audioLevel,
+      noSignal,
+      autoPickedMic,
+      streamGain,
+      setStreamGain,
+      loudness,
+      setLoudness,
       requestMedia,
       toggleMic,
       toggleCam,
@@ -765,6 +881,12 @@ export function StreamSessionProvider({ children }: { children: ReactNode }) {
       micOn,
       camOn,
       audioLevel,
+      noSignal,
+      autoPickedMic,
+      streamGain,
+      setStreamGain,
+      loudness,
+      setLoudness,
       requestMedia,
       toggleMic,
       toggleCam,
